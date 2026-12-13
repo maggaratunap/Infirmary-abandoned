@@ -1,3 +1,4 @@
+import {floorBreaks} from './floor-breaks.js'
 import {loadProps} from './props.js'
 import {ambience} from './atmosphere.js'
 import * as T from './three.module.min.js'
@@ -29,9 +30,9 @@ function texField(){
 }
 const lightAtlas=new T.TextureLoader().load('./lighting.png')
 lightAtlas.flipY=false;lightAtlas.generateMipmaps=false;lightAtlas.minFilter=T.LinearFilter
-const U={propMap:{value:tex("props/ward")},atlas:{value:lightAtlas},solar:{value:new V(0,1,0)},skyTint:{value:new V(1,1,1)},lamps:{value:.2},sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
+const U={curtainWind:{value:1},propMap:{value:tex("props/ward")},atlas:{value:lightAtlas},solar:{value:new V(0,1,0)},skyTint:{value:new V(1,1,1)},lamps:{value:.2},sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
 const material=new T.ShaderMaterial({uniforms:U,side:T.DoubleSide,vertexShader:`
-attribute float breeze;uniform float clock;attribute vec3 tint;attribute float kind;
+attribute float breeze;uniform float clock,curtainWind;attribute vec3 tint;attribute float kind;
 varying vec3 p,n,c;varying vec2 st;varying float k;
 void main(){p=position;
 n=normal;
@@ -44,15 +45,14 @@ if(breeze>20.){
  float phase=clock*.69-p.z*.59-p.x*.42;
  float wind=sin(phase)+.29*sin(phase*1.64+1.3);
  if(breeze<0.){
-  bool west=breeze> -1.5;
-  float t=1.-uv.y;
-  float wave=phase-1.95*t+uv.x*.68;
-  float billow=.122+.087*sin(wave)+.034*sin(1.7*wave+uv.x*2.);
-  float lift=t*t*(.023+.016*wind);
-  vec2 drift=vec2(t*billow,t*t*.074*wind);
+  float hem=-breeze;
+  bool west=p.z> -20.;
+  float wave=phase-1.6*hem;
+  float billow=hem*curtainWind*(.083+.070*sin(wave)+.018*sin(wave*1.8));
+  vec2 drift=vec2(billow,hem*hem*curtainWind*.034*wind);
   p.xz+=west?drift:drift.yx;
-  p.y+=lift;
-  n.y+=.04*t*cos(wave);
+  p.y+=hem*hem*curtainWind*.019*(1.+sin(wave));
+  n.y+=hem*curtainWind*.045*cos(wave);
  }else{
   float flutter=sin(phase*2.05+p.y*2.1+p.x-p.z);
   p.xz+=breeze*vec2(.051*wind+.012*flutter,.034*wind+.009*flutter);
@@ -268,8 +268,32 @@ function soft(x,y,z,w,h,d,c,k=0,ry=0){
 function rod(a,b,r,c,k=3,t=r,s=10){let A=new V(...a),B=new V(...b),D=B.clone().sub(A);emit(new T.CylinderGeometry(t,r,D.length(),s).applyQuaternion(new T.Quaternion().setFromUnitVectors(new V(0,1,0),D.normalize())).translate(...A.lerp(B,.5).toArray()),c,k)}
 function ball(x,y,z,w,h,d,c,k=0){emit(new T.SphereGeometry(1,12,8).scale(w,h,d).translate(x,y,z),c,k)}
 function panel(x,y,z,w,h,a=0){emit(new T.PlaneGeometry(w,h).rotateY(a).translate(x,y,z),0xffffff,5)}
+function loungeFloor(){
+ function surface(rings,height,color,kind){
+  const loops=rings.map(ring=>ring.map(([x,z])=>new T.Vector2(x,z)))
+  const faces=T.ShapeUtils.triangulateShape(loops[0],loops.slice(1))
+  const points=loops.flat(),geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(points.flatMap(p=>[p.x,height,p.y]),3))
+  geo.setAttribute('uv',new T.Float32BufferAttribute(points.flatMap(p=>[p.x,p.y]),2))
+  geo.setIndex(faces.flatMap(([a,b,c])=>[c,b,a]));geo.computeVertexNormals();emit(geo,color,kind)
+ }
+ for(const rings of floorBreaks.slab)surface(rings,0,0xb4ac91,2)
+ for(const rings of floorBreaks.soil){
+  surface(rings,-.045,0x705139,0)
+  for(const ring of rings)for(let i=0;i<ring.length;i++){
+   const [x,z]=ring[i],[u,v]=ring[(i+1)%ring.length],geo=new T.BufferGeometry()
+   geo.setAttribute('position',new T.Float32BufferAttribute([x,0,z,u,0,v,u,-.046,v,x,-.046,z],3))
+   geo.setAttribute('uv',new T.Float32BufferAttribute([0,1,1,1,1,0,0,0],2))
+   geo.setIndex([0,1,2,0,2,3]);geo.computeVertexNormals();emit(geo,i%3===0?0x978975:0x776852,0)
+   if(i%11===0&&Math.hypot(u-x,v-z)>.11){
+    emit(new T.TetrahedronGeometry(1).scale(.06,.022,.037).rotateY(i*2.1).translate(x,.006,z),0xa39780)
+   }
+  }
+ }
+}
 function base(z,w,d,H){
-box(0,-.1,z,w,.2,d,0xb4ac91,2);box(0,H+.1,z,w,.2,d,wall,0)
+if(z===0)loungeFloor();else box(0,-.1,z,w,.2,d,0xb4ac91,2)
+box(0,H+.1,z,w,.2,d,wall,0)
 for(let i of [-1,1]){let x=i*w/2
 if(w==10&&i<0)continue
 box(x+i*.1,H/2,z,.2,H,d,wall,0)
@@ -467,7 +491,7 @@ for(let g=0;g<42;g++){
   let a=rand()*6.28,h=.125+rand()**2*.61,w=.014+rand()*.03,r=.07+rand()*.36
   let points=[],faces=[]
   for(let j=0;j<=4;j++){
-   let t=j/4,d=r*(.18+t*t),y=.014+h*(1.72*t-t*t),f=w*(.04+Math.sin(t*pi))
+   let t=j/4,d=r*(.18+t*t),y=-.045+(h+.059)*(1.72*t-t*t),f=w*(.04+Math.sin(t*pi))
    for(let sign of [-1,1])points.push(X+d*Math.cos(a)+sign*f*Math.sin(a),y,Z+d*Math.sin(a)-sign*f*Math.cos(a))
    if(j){let k=j*2;faces.push(k-2,k,k-1,k-1,k,k+1)}
   }
@@ -570,7 +594,7 @@ for(let [start,end,type] of moving)for(let i=start;i<end;i++){
 for(const {name,start,indices,v,z} of animatedProps){
  for(let i=0;i<indices.length;i++){
   const weight=v[indices[i]*9+8]/30000
-  data.breeze[start+i]=name==='fan'?(weight?40+z:0):weight*(name==='fern'?1:.8)
+  data.breeze[start+i]=name==='fan'?(weight?40+z:0):(name==='fern'?weight:-weight)
  }
 }
 for(let i=interiorCount;i<data.kind.length;i++)if(data.kind[i]===10)data.breeze[i]=data.uv[2*i+1]*1.1
@@ -627,11 +651,14 @@ function resize(){
  specks.visible=q>0;renderer.xr.setFramebufferScaleFactor([.65,.82,1,1.22][q])
 }
 $('quality').selectedIndex=/OculusBrowser/.test(navigator.userAgent)?2:touch?1:2;resize();onresize=resize;$('quality').onchange=resize
-const atmosphere=ambience(),tod=$('tod'),ambient=$('ambient')
-for(const el of [tod,ambient]){
+const atmosphere=ambience(),tod=$('tod'),ambient=$('ambient'),curtainWind=$('curtainWind')
+for(const el of [tod,ambient,curtainWind]){
  try{const saved=localStorage.getItem('stillwater.'+el.id);if(saved!==null&&Number.isFinite(+saved))el.value=saved}catch{}
 }
 function setAtmosphere(){
+ U.curtainWind.value=+curtainWind.value
+ $('windLabel').textContent=['Still','Gentle','Stronger'][+curtainWind.value]
+ curtainWind.setAttribute('aria-valuetext',$('windLabel').textContent)
  const h=+tod.value
  const smooth=(a,b,n)=>T.MathUtils.smoothstep(n,a,b)
  const day=smooth(4.5,8,h)*(1-smooth(17,20.5,h))
@@ -649,7 +676,7 @@ function setAtmosphere(){
  $('ambientLabel').textContent=ambient.value+'%'
  atmosphere.set(+ambient.value,day)
 }
-for(const el of [tod,ambient])el.oninput=()=>{
+for(const el of [tod,ambient,curtainWind])el.oninput=()=>{
  setAtmosphere();try{localStorage.setItem('stillwater.'+el.id,el.value)}catch{}
  if(el===ambient)atmosphere.unlock()
 }
@@ -889,7 +916,7 @@ const handControls=(()=>{
  }
  function drawMenu(){
   const labels=['Low','Medium','High','Ultra']
-  const signature=[environmentPage,tod.value,ambient.value,contact?.id,$('quality').selectedIndex,$('light').value,$('speed').value,$('turn').selectedIndex,volume.value,song.paused,!!fileURL,U.power.value].join('|')
+  const signature=[environmentPage,tod.value,ambient.value,curtainWind.value,contact?.id,$('quality').selectedIndex,$('light').value,$('speed').value,$('turn').selectedIndex,volume.value,song.paused,!!fileURL,U.power.value].join('|')
   if(signature===menuSignature)return
   menuSignature=signature;buttons.length=0
   mc.fillStyle='#13251f';mc.fillRect(0,0,1024,768);mc.strokeStyle='#abc6a5';mc.lineWidth=6;mc.strokeRect(8,8,1008,752)
@@ -902,6 +929,8 @@ const handControls=(()=>{
   if(environmentPage){
    label('Time of day',150);val($('hourLabel').textContent,150)
    adjust('time',150,d=>{tod.value=(+tod.value+d+24)%24;tod.oninput()})
+   label('Curtain wind',360);val($('windLabel').textContent,360)
+   adjust('wind',360,d=>{curtainWind.value=T.MathUtils.clamp(+curtainWind.value+d,0,2);curtainWind.oninput()})
    label('Ambience volume',255);val(ambient.value+'%',255)
    adjust('ambient',255,d=>{ambient.value=T.MathUtils.clamp(+ambient.value+d*5,0,100);ambient.oninput()})
   }else{

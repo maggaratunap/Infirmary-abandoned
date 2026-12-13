@@ -11,13 +11,15 @@ export function software(domElement){
  // Update only wind-affected vertices and cap idle redraws on the software path.
  let bakedPixels;
  let animated,indices,tick=-1
- function wind(geo,time){
+ let previousWind=-1
+ function wind(geo,time,strength=1){
   const {position,uv,breeze}=geo.attributes
   if(!animated){
    animated=position.array.slice();indices=[]
    for(let i=0;i<geo.drawRange.count;i++)if(breeze.array[i])indices.push(i)
   }
-  if(tick===time)return animated
+  if(tick===time&&previousWind===strength)return animated
+  previousWind=strength
   tick=time
   for(const i of indices){
    const k=3*i,x=position.array[k],y=position.array[k+1],z=position.array[k+2],b=breeze.array[i]
@@ -27,9 +29,11 @@ export function software(domElement){
     animated[k]=.65+Math.cos(a)*dx+Math.sin(a)*dz
     animated[k+2]=pivot-Math.sin(a)*dx+Math.cos(a)*dz
    }else if(b<0){
-    const t=1-uv.array[2*i+1],u=uv.array[2*i],a=phase-1.95*t+u*.68
-    const f=t*(.122+.087*Math.sin(a)+.034*Math.sin(1.7*a+2*u)),g=t*t*.074*w
-    animated[k]=x+(b===-1?f:g);animated[k+1]=y+t*t*(.023+.016*w);animated[k+2]=z+(b===-1?g:f)
+    const hem=-b,wave=phase-1.6*hem,west=z> -20
+    const billow=hem*strength*(.083+.070*Math.sin(wave)+.018*Math.sin(wave*1.8))
+    const sideways=hem*hem*strength*.034*w
+    animated[k]=x+(west?billow:sideways);animated[k+2]=z+(west?sideways:billow)
+    animated[k+1]=y+hem*hem*strength*.019*(1+Math.sin(wave))
    }else{
     const a=Math.sin(phase*2.05+y*2.1+x-z)
     animated[k]=x+b*(.051*w+.012*a);animated[k+1]=y+b*.008*a;animated[k+2]=z+b*(.034*w+.009*a)
@@ -47,9 +51,9 @@ export function software(domElement){
  const sky=u.skyTint.value.toArray(),solar=u.solar.value
  camera.updateWorldMatrix(true,false)
  let m=matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).elements
- let time=Math.floor(u.clock.value*6)/6;let key=m.join()+[time,u.power.value,u.gain.value,...sky,cache.size].join()
+ let time=Math.floor(u.clock.value*6)/6;let key=m.join()+[time,u.curtainWind.value,u.power.value,u.gain.value,...sky,cache.size].join()
  if(key==last)return;last=key
- let {position:P,normal:N,tint:C,kind:K,uv:UV}=mesh.geometry.attributes,p=wind(mesh.geometry,time),n=N.array,col=C.array,out=img.data
+ let {position:P,normal:N,tint:C,kind:K,uv:UV}=mesh.geometry.attributes,p=wind(mesh.geometry,time,u.curtainWind.value),n=N.array,col=C.array,out=img.data
  depth.fill(0)
  const background=scene.background.getHex()
  new Uint32Array(out.buffer).fill((255<<24)|((background&255)<<16)|(background&65280)|(background>>>16))
