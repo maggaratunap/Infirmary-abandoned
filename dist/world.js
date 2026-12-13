@@ -719,6 +719,9 @@ function adjustMusic(direction,time){
 }
 let keys={},sx=0,sy=0,look,joy,last=0,latch=false,wasA=false,wasB=false
 const stick=$('stick'),panelUI=$('panel'),tips=$('tips')
+const help=document.createElement('p')
+help.textContent='Quest hands · Left thumb + index pinch and move your hand to walk. Right thumb + index pinch and slide sideways to turn. Right thumb + middle pinch toggles the flashlight. Release to stop. Enable hand tracking on your headset.'
+panelUI.insertBefore(help,$('home'))
 function hide(){tips.style.opacity=0}
 function flash(){U.power.value=1-U.power.value;$('torch').classList.toggle('on',!!U.power.value)}
 $('torch').onclick=flash
@@ -744,11 +747,11 @@ stick.onpointerdown=e=>{joy=e.pointerId;stick.setPointerCapture(joy);stick.onpoi
 stick.onpointermove=e=>{if(joy!==e.pointerId)return
  let r=stick.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,l=Math.max(40,Math.hypot(x,y));sx=x/l;sy=y/l;stick.firstChild.style.transform='translate('+40*sx+'px,'+40*sy+'px)'}
 stick.onlostpointercapture=()=>{joy=null;sx=sy=0;stick.firstChild.style.transform='none'}
-if(gl)renderer.xr.addEventListener('sessionend',()=>{vr=false;orient();resize();clear()})
+if(gl)renderer.xr.addEventListener('sessionend',()=>{handControls.clear();vr=false;orient();resize();clear()})
 $('vr').onclick=async()=>{
  if(!gl||!navigator.xr)return message('Open this link directly in Meta Quest Browser with WebXR and WebGL enabled.')
  try{
- let session=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']})
+ let session=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor'],optionalFeatures:['hand-tracking']})
  clear();vr=true;cam.position.set(0,0,0);cam.rotation.set(0,0,0)
  try{await renderer.xr.setSession(session)}catch(e){await session.end();throw e}
  }catch(e){vr=false;orient();message('VR could not start. Check headset permissions and open the link in Quest Browser.')}
@@ -763,17 +766,129 @@ function inputs(pads,sources){
  let x=0,z=0,r=0,t=0,vol=0,A=false,B=false
  for(let p of pads)if(p&&p.mapping!=='xr-standard'){
  vol+=Number(!!p.buttons[3]?.pressed)-Number(!!p.buttons[2]?.pressed);x+=axis(p.axes[0]);z+=axis(p.axes[1]);r+=axis(p.axes[2]);t+=axis(p.axes[3]);A||=p.buttons[0]?.pressed;B||=p.buttons[1]?.pressed}
- for(let s of sources){let g=s.gamepad;if(!g)continue
+ for(let s of sources){if(s.hand)continue;let g=s.gamepad;if(!g)continue
  let a=g.axes,i=a.length>=4?2:0
  if(s.handedness=='left'){vol+=Number(!!g.buttons[5]?.pressed)-Number(!!g.buttons[4]?.pressed);x+=axis(a[i]);z+=axis(a[i+1])}
  if(s.handedness=='right'){r+=axis(a[i]);A||=g.buttons[4]?.pressed;B||=g.buttons[5]?.pressed}}
  return {x,z,r,t,A,B,vol}
 }
+// WebXR hands: movement uses a pinch-held, head-relative virtual joystick.
+// A separate middle-finger pinch on the right hand toggles the flashlight.
+const handControls=(()=>{
+ const jointNames=['wrist','thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip']
+ for(const finger of ['index','middle','ring','pinky'])for(const part of ['metacarpal','phalanx-proximal','phalanx-intermediate','phalanx-distal','tip'])jointNames.push(finger+'-finger-'+part)
+ const ends=[4,9,14,19,24],edges=[]
+ for(let i=1;i<25;i++)edges.push([i===1||i===5||i===10||i===15||i===20?0:i-1,i])
+ const states={}
+ const dotGeo=new T.SphereGeometry(.009,6,4),temp=new T.Object3D()
+ for(const name of ['left','right']){
+  const group=new T.Group(),color=name==='left'?0x91ebc9:0xf1d8a1
+  const dots=new T.InstancedMesh(dotGeo,new T.MeshBasicMaterial({color,transparent:true,opacity:.86}),25)
+  dots.frustumCulled=false
+  const lineGeo=new T.BufferGeometry()
+  const positions=new Float32Array(edges.length*6)
+  lineGeo.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage))
+  const lines=new T.LineSegments(lineGeo,new T.LineBasicMaterial({color,transparent:true,opacity:.6}))
+  lines.frustumCulled=false;group.add(dots,lines);group.visible=false;rig.add(group)
+  const ring=new T.Mesh(new T.TorusGeometry(.025,.003,5,22),new T.MeshBasicMaterial({color:0xfff0b6,depthTest:false}))
+  ring.visible=false;ring.renderOrder=9;group.add(ring)
+  states[name]={group,dots,lines,positions,ring,joints:jointNames.map(()=>new V()),anchor:new V(),center:new V(),right:new V(),forward:new V(),pinch:false,middle:false,armed:false}
+ }
+ const guideCanvas=document.createElement('canvas');guideCanvas.width=1024;guideCanvas.height=400
+ const g=guideCanvas.getContext('2d')
+ g.fillStyle='#13251f';g.fillRect(0,0,1024,400)
+ g.strokeStyle='#91cbb4';g.lineWidth=5;g.strokeRect(8,8,1008,384)
+ g.font='bold 39px system-ui';g.fillStyle='#f9edcb';g.fillText('Hand tracking',42,64)
+ g.font='30px system-ui';g.fillStyle='#d9f3e4'
+ g.fillText('Left: pinch thumb + index, move hand to walk',42,132)
+ g.fillText('Right: pinch thumb + index, slide sideways to turn',42,192)
+ g.fillText('Right: pinch thumb + middle for flashlight',42,252)
+ g.font='27px system-ui';g.fillStyle='#e8cf95';g.fillText('Release your pinch to stop. Keep hands in view.',42,333)
+ const guideMap=new T.CanvasTexture(guideCanvas);guideMap.colorSpace=T.SRGBColorSpace
+ const guide=new T.Mesh(new T.PlaneGeometry(.81,.316),new T.MeshBasicMaterial({map:guideMap,transparent:true,opacity:.93,depthTest:false}))
+ guide.renderOrder=10;guide.visible=false;rig.add(guide)
+ let firstSeen=null
+ const viewerForward=new V(),orientation=new T.Quaternion(),worldHead=new V()
+ const clamp=v=>Math.max(-1,Math.min(1,v))
+ const dead=(v,zone,range)=>Math.abs(v)<=zone?0:clamp((Math.abs(v)-zone)/(range-zone))*Math.sign(v)
+ function drop(s){s.group.visible=false;s.ring.visible=false;s.pinch=s.middle=s.armed=false}
+ function clear(){Object.values(states).forEach(drop);guide.visible=false;firstSeen=null}
+ function poll(frame,ref,sources,time){
+  let x=0,z=0,r=0,flashlight=false
+  const viewer=frame&&ref&&frame.getViewerPose(ref)
+  if(!viewer||typeof frame.getJointPose!=='function'){clear();return {x,z,r,flashlight,viewer:null}}
+  const pose=viewer.transform
+  orientation.set(pose.orientation.x,pose.orientation.y,pose.orientation.z,pose.orientation.w)
+  viewerForward.set(0,0,-1).applyQuaternion(orientation);viewerForward.y=0
+  if(viewerForward.lengthSq()<.001)viewerForward.set(0,0,-1)
+  viewerForward.normalize()
+  let found=false
+  for(const [name,s] of Object.entries(states)){
+   const input=Array.from(sources).find(i=>i.handedness===name&&i.hand)
+   if(!input){drop(s);continue}
+   let valid=true
+   for(let j=0;j<25;j++){
+    const joint=input.hand.get(jointNames[j]),p=joint&&frame.getJointPose(joint,ref)
+    if(!p){valid=false;break}
+    const v=p.transform.position
+    if(!Number.isFinite(v.x+v.y+v.z)){valid=false;break}
+    s.joints[j].set(v.x,v.y,v.z)
+    temp.position.copy(s.joints[j]);temp.scale.setScalar(ends.includes(j)?1.2:.83);temp.updateMatrix();s.dots.setMatrixAt(j,temp.matrix)
+   }
+   if(!valid){drop(s);continue}
+   found=true;s.group.visible=true;s.dots.instanceMatrix.needsUpdate=true
+   for(let i=0;i<edges.length;i++){
+    s.joints[edges[i][0]].toArray(s.positions,i*6);s.joints[edges[i][1]].toArray(s.positions,i*6+3)
+   }
+   s.lines.geometry.attributes.position.needsUpdate=true
+   const thumb=s.joints[4],index=s.joints[9],middle=s.joints[14]
+   const indexGap=thumb.distanceTo(index),middleGap=thumb.distanceTo(middle)
+   // Require an open hand after tracking loss or controller-to-hand switching.
+   if(!s.armed&&indexGap>.04&&middleGap>.04)s.armed=true
+   const pinch=s.armed && indexGap<(s.pinch?.038:.024) && (s.pinch||indexGap<middleGap)
+   const mid=s.armed && name==='right'&&!pinch && middleGap<(s.middle?.038:.024)&&middleGap<indexGap
+   if(mid&&!s.middle)flashlight=true
+   s.middle=mid
+   s.center.copy(thumb).add(index).multiplyScalar(.5)
+   if(pinch&&!s.pinch){
+    s.anchor.copy(s.center);s.forward.copy(viewerForward);s.right.set(-viewerForward.z,0,viewerForward.x)
+   }
+   s.pinch=pinch
+   s.ring.visible=pinch||mid
+   s.ring.position.copy(mid?middle:s.center);s.ring.quaternion.copy(orientation)
+   if(pinch){
+    const delta=s.center.clone().sub(s.anchor)
+    if(name==='left'){
+     // Convert the displacement from the anchored basis to current head-relative axes.
+     const dx=dead(delta.dot(s.right),.026,.14),dz=dead(delta.dot(s.forward),.026,.14)
+     const vx=s.right.x*dx+s.forward.x*dz,vz=s.right.z*dx+s.forward.z*dz
+     x=clamp(-viewerForward.z*vx+viewerForward.x*vz)
+     z=clamp(-viewerForward.x*vx-viewerForward.z*vz)
+    }else r=dead(delta.dot(s.right),.025,.105)
+   }
+  }
+  if(found&&firstSeen===null)firstSeen=time
+  guide.visible=found&&time-firstSeen<13500
+  if(guide.visible){
+   guide.position.set(0,-.23,-1.18).applyQuaternion(orientation).add(new V(pose.position.x,pose.position.y,pose.position.z))
+   guide.quaternion.copy(orientation)
+  }
+  worldHead.set(pose.position.x,pose.position.y,pose.position.z)
+  return {x,z,r,flashlight,viewer:worldHead,forward:viewerForward}
+ }
+ return {poll,clear}
+})()
+
 const head=new V(),after=new V()
-renderer.setAnimationLoop(time=>{
+renderer.setAnimationLoop((time,frame)=>{
  let dt=Math.min(.08,(time-last)/1000);last=time
  if(!panelUI.open){
- let {x,z,r,t,A,B,vol}=inputs(navigator.getGamepads?.()||[],vr?renderer.xr.getSession().inputSources:[])
+ const sources=vr?renderer.xr.getSession().inputSources:[]
+ let {x,z,r,t,A,B,vol}=inputs(navigator.getGamepads?.()||[],sources)
+ const hand=vr?handControls.poll(frame,renderer.xr.getReferenceSpace(),sources,time):null
+ if(hand){x+=hand.x;z+=hand.z;r+=hand.r;if(hand.flashlight)flash()}
+ r=T.MathUtils.clamp(r,-1,1)
+
  adjustMusic(Math.sign(vol),time)
  if((x||z||A||B||r||t)&&song.paused&&!song.muted&&!waiting&&navigator.userActivation?.hasBeenActive)startMusic()
  if(A&&!wasA)flash()
@@ -782,12 +897,18 @@ renderer.setAnimationLoop(time=>{
  x+=sx+~~keys.KeyD-~~keys.KeyA;z+=sy+~~keys.KeyS-~~keys.KeyW;r+=~~keys.ArrowRight-~~keys.ArrowLeft;t+=~~keys.ArrowDown-~~keys.ArrowUp
  if(x||z||r||t)hide()
  if(vr){
- cam.getWorldPosition(head)
+ if(hand?.viewer){rig.updateWorldMatrix(true,false);head.copy(hand.viewer).applyMatrix4(rig.matrixWorld)}else cam.getWorldPosition(head)
  if(!$('turn').selectedIndex){if(Math.abs(r)>.63&&!latch){yaw-=Math.sign(r)*pi/6;latch=true}if(Math.abs(r)<.25)latch=false}
  else yaw-=r*dt*1.48
- rig.rotation.y=yaw;cam.getWorldPosition(after);rig.position.add(head.sub(after))
+ rig.rotation.y=yaw;if(hand?.viewer){rig.updateWorldMatrix(true,false);after.copy(hand.viewer).applyMatrix4(rig.matrixWorld)}else cam.getWorldPosition(after);rig.position.add(head.sub(after))
  }else{yaw-=r*dt*2.25;pitch=T.MathUtils.clamp(pitch-t*1.75*dt,-1.5,1.5);orient()}
- cam.getWorldDirection(U.beam.value);cam.getWorldPosition(head)
+ if(hand?.viewer){
+  rig.updateWorldMatrix(true,false)
+  head.copy(hand.viewer).applyMatrix4(rig.matrixWorld)
+  // The viewer orientation comes from the current XR frame, including pitch.
+  const o=frame.getViewerPose(renderer.xr.getReferenceSpace()).transform.orientation
+  U.beam.value.set(0,0,-1).applyQuaternion(new T.Quaternion(o.x,o.y,o.z,o.w)).transformDirection(rig.matrixWorld)
+ }else{cam.getWorldDirection(U.beam.value);cam.getWorldPosition(head)}
  let angle=Math.atan2(-U.beam.value.x,-U.beam.value.z),s=Math.sin(angle),c=Math.cos(angle),d=dt*+$('speed').value/Math.max(1,Math.hypot(x,z))
  let dx=(x*c+z*s)*d,dz=(z*c-x*s)*d
  if(free(head.x+dx,head.z)){rig.position.x+=dx;head.x+=dx}
