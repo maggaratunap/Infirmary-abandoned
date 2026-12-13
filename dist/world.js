@@ -1,3 +1,4 @@
+import {ambience} from './atmosphere.js'
 import * as T from './three.module.min.js'
 const $=s=>document.getElementById(s), touch=navigator.maxTouchPoints>0, V=T.Vector3, pi=Math.PI
 const scene=new T.Scene(),rig=new T.Group(),cam=new T.PerspectiveCamera(69,1,.045,65)
@@ -25,7 +26,9 @@ function texField(){
  texture.flipY=false;texture.generateMipmaps=false;texture.minFilter=T.LinearFilter
  return texture
 }
-const U={sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
+const lightAtlas=new T.TextureLoader().load('./lighting.png')
+lightAtlas.flipY=false;lightAtlas.generateMipmaps=false;lightAtlas.minFilter=T.LinearFilter
+const U={atlas:{value:lightAtlas},solar:{value:new V(0,1,0)},skyTint:{value:new V(1,1,1)},lamps:{value:.2},sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
 const material=new T.ShaderMaterial({uniforms:U,side:T.DoubleSide,vertexShader:`
 attribute float breeze;uniform float clock;attribute vec3 tint;attribute float kind;
 varying vec3 p,n,c;varying vec2 st;varying float k;
@@ -62,6 +65,16 @@ vec2 bounce(vec3 P){
  return mix(sliceAt(st,floor(h)),sliceAt(st,floor(h)+1.),fract(h));
 }
 uniform sampler2D sprayMap;uniform sampler2D depthMap,plaster,tile,timber;uniform float clock,quality;uniform sampler2D oak,lime,stone,grove,ao;
+uniform sampler2D atlas;uniform vec3 solar,skyTint;uniform float lamps;
+vec4 lightSlice(vec2 uv,float slice){
+ vec2 coord=(vec2(mod(slice,5.),floor(slice/5.))+clamp(uv,vec2(.0125,.00338),vec2(.9875,.99662)))/vec2(5.,8.);
+ return vec4(texture2D(atlas,coord).rgb,texture2D(atlas,coord+vec2(0.,.5)).r);
+}
+vec4 bakedLight(vec3 P){
+ float h=clamp(P.y*4.-.5,0.,19.);
+ vec2 uv=(P.xz+vec2(5.,26.25))/vec2(10.,37.);
+ return mix(lightSlice(uv,floor(h)),lightSlice(uv,ceil(h)),fract(h));
+}
 uniform vec3 beam;uniform float gain,power;
 varying vec3 p,n,c;varying vec2 st;varying float k;
 float grid(float a,float b){return smoothstep(.012,.047,abs(fract(a/b+.5)-.5)*b);}
@@ -101,7 +114,7 @@ if(k>7.5){
    color=mix(color,vec3(.83,.89,.66),.31*(1.-dirt));
   }
  }
- gl_FragColor=vec4(color*(mirrorPass<-.5?1.:gain),1.);
+ gl_FragColor=vec4(color*skyTint*(mirrorPass<-.5?1.:gain),1.);
  return;
 }
 if(mirrorPass<-.5&&p.y<.017)discard;
@@ -131,13 +144,10 @@ N=normalize(N+(floorFace?vec3(slope.x,0.,slope.y):abs(N.x)>.7?vec3(0.,slope.y,sl
 float x=p.x+5.;
 vec3 L=normalize(vec3(-1.,.55,.47));
 float room=smoothstep(-11.,-10.,p.z);
-float sun=visibleSun(p);
-if(quality>1.5&&room>.1&&k<3.5){
- float r=.009+.003*x;
- sun=(sun*2.+visibleSun(p+vec3(0.,r,r))+visibleSun(p+vec3(0.,-r,-r))+visibleSun(p+vec3(0.,-r,r))+visibleSun(p+vec3(0.,r,-r)))/6.;
-}
-float leaves=texture2D(lime,vec2(p.z+.47*x,p.y+.55*x)*.17+sin(clock*.42)*.003).g;
-sun*=smoothstep(.29,.69,leaves)*.86+.14;
+vec4 baked=bakedLight(p+normalize(n)*.105);
+float sun=dot(baked.rgb,solar);
+if(room>.1)sun+=solar.y*(visibleSun(p)-baked.g);
+sun=max(0.,sun);
 float contact=texture2D(ao,(p.xz+vec2(6.,28.))/vec2(12.,40.)).r;
 float edge=smoothstep(0.,.6,p.y)*smoothstep(0.,.65,4.6-p.y);
 vec3 illumination=vec3(.15,.22,.255)+.067*N.y;
@@ -156,19 +166,17 @@ if(ready>.5){
  illumination+=vec3(.54,.62,.47)*b.g*(.45+.55*max(dot(N,L),0.));
 }
 float pendant=length(vec3(p.x-.65,p.y-3.18,mod(p.z+.55,6.)-3.));
-illumination+=room*vec3(.89,.54,.26)/(.63+pendant*pendant);
-float l=length(vec3(p.x-4.02,p.y-1.58,mod(p.z+1.31,6.)-3.));
-illumination+=vec3(1.18,.61,.21)*room/(.8+l*l);
-illumination+=vec3(.85,.84,.61)/(1.+pow(length(vec3(p.x,p.y-2.8,mod(p.z+2.,4.)-2.)),2.))*step(-19.,p.z)*(1.-room);
+illumination*=skyTint;
+illumination+=vec3(1.22,.77,.40)*baked.a*lamps;
 illumination+=vec3(1.,.91,.7)*power*(.4*smoothstep(.76,.98,dot(-V,beam))+smoothstep(.935,.99,dot(-V,beam)))*1.7/(1.+dist*dist*.047);
 vec3 col=al*illumination;
-if(k>2.5&&k<3.5)col+=c*.38*pow(max(0.,dot(reflect(-V,N),L)),18.);
+if(k>2.5&&k<3.5)col+=skyTint*c*.38*pow(max(0.,dot(reflect(-V,N),L)),18.);
 
 if(quality>.5&&k<3.5){
  float rough=clamp(detail.b,.22,.98);
  float fres=.05+.95*pow(1.-clamp(dot(N,V),0.,1.),5.);
  float spec=pow(max(0.,dot(N,normalize(L+V))),2./pow(rough,4.));
- col+=room*sun*spec*vec3(.94,.9,.57)*(.17+fres);
+ col+=skyTint*room*sun*spec*vec3(.94,.9,.57)*(.17+fres);
  if(k>1.5&&k<2.5&&p.y<.05){
  vec3 R=reflect(-V,N);
  vec3 hit=p+R*x/max(.1,-R.x);
@@ -180,9 +188,10 @@ if(quality>.5&&k<3.5){
  float wet=smoothstep(.23,.58,1.-rough)*smoothstep(.1,.32,dist);
  vec3 reflected=texture2D(reflection,uv+warp).rgb;
  col=mix(col,reflected,wet*(.135+fres*.55));
-}else col+=vec3(.73,.83,.49)*room*glass*(1.-rough)*(.17+fres)*smoothstep(.13,.4,-R.x);
+}else col+=skyTint*vec3(.73,.83,.49)*room*glass*(1.-rough)*(.17+fres)*smoothstep(.13,.4,-R.x);
  }}
-if(k>3.5)col=c;
+if(k>3.5)col=c*skyTint;
+if(k>3.5&&k<4.5)col=c*(.19*skyTint+vec3(.92,.83,.67)*lamps);
 if(k>3.5&&k<4.5&&p.y>3.)col*=1.27;
 if(k>2.5&&k<3.5&&p.y>2.95&&pendant<.55)col*=.43;
 if(k>3.5&&k<4.5&&p.y>2.7&&p.z< -10.5)col*=.9+.07*sin(clock*1.35+p.z);
@@ -191,11 +200,11 @@ if(k>5.5&&k<6.5)col=texture2D(grove,st).rgb*illumination*c*1.48;
 if(k>6.5){
  float linen=.88+.16*texture2D(lime,st*vec2(.42,2.)).g;
  float fold=.85+.15*cos(st.x*18.84956);
- col=c*linen*fold*(vec3(.49,.49,.39)+.52*illumination+.14*abs(dot(N,V)));
+ col=c*linen*fold*(skyTint*(vec3(.49,.49,.39)+.14*abs(dot(N,V)))+.52*illumination);
 }
 float fog=1.-exp(-(.021+.044*exp(-max(p.y,0.)*2.4))*dist);
 
-col=mix(col,mix(vec3(.13,.23,.26),vec3(.32,.41,.345),room),fog);
+col=mix(col,mix(vec3(.13,.23,.26),vec3(.32,.41,.345),room)*skyTint,fog);
 if(quality>1.5&&room>.1&&mirrorPass>-.5){
  int steps=quality>2.5?22:7;
  float haze=0.;
@@ -203,7 +212,7 @@ if(quality>1.5&&room>.1&&mirrorPass>-.5){
  for(int i=0;i<22;i++){if(i>=steps)break;
  vec3 P=cameraPosition-V*min(dist,12.)*(float(i)+jitter)/float(steps);
  haze+=visibleSun(P)*exp(-.32*(P.x+5.));}
- col+=vec3(.94,1.,.56)*min(dist,12.)*haze*.069/float(steps);
+ col+=skyTint*solar.y*vec3(.94,1.,.56)*min(dist,12.)*haze*.069/float(steps);
 }
 col=mix(col,vec3(dot(col,vec3(.25,.65,.1))),.095);
 // Cool shadow lift and a gentle shoulder for the bright exterior.
@@ -291,7 +300,8 @@ let gc=glowTex.getContext('2d'),grad=gc.createRadialGradient(64,64,0,64,64,64)
 for(let [i,c] of [[0,'#fff'],[.2,'#ffffff77'],[.55,'#ffffff1c'],[1,'#fff0']])grad.addColorStop(i,c)
 gc.fillStyle=grad;gc.fillRect(0,0,128,128)
 let glowMap=new T.CanvasTexture(glowTex)
-function glow(x,y,z,s,color,opacity){let g=new T.Sprite(new T.SpriteMaterial({map:glowMap,color,opacity,blending:T.AdditiveBlending,depthWrite:false}));g.scale.setScalar(s);g.position.set(x,y,z);scene.add(g)}
+const halos=[]
+function glow(x,y,z,s,color,opacity){let g=new T.Sprite(new T.SpriteMaterial({map:glowMap,color,opacity,blending:T.AdditiveBlending,depthWrite:false}));g.scale.setScalar(s);g.position.set(x,y,z);scene.add(g);halos.push({sprite:g,opacity,windowGlow:x< -4})}
 for(let z=-7.5;z<=7.5;z+=3){
 box(0,4.42,z,10,.36,.42,wall,0)
 for(let x of [-2.22,4.73]){
@@ -617,6 +627,33 @@ function resize(){
  specks.visible=q>0;renderer.xr.setFramebufferScaleFactor([.65,.82,1,1.22][q])
 }
 $('quality').selectedIndex=/OculusBrowser/.test(navigator.userAgent)?2:touch?1:2;resize();onresize=resize;$('quality').onchange=resize
+const atmosphere=ambience(),tod=$('tod'),ambient=$('ambient')
+for(const el of [tod,ambient]){
+ try{const saved=localStorage.getItem('stillwater.'+el.id);if(saved!==null&&Number.isFinite(+saved))el.value=saved}catch{}
+}
+function setAtmosphere(){
+ const h=+tod.value
+ const smooth=(a,b,n)=>T.MathUtils.smoothstep(n,a,b)
+ const day=smooth(4.5,8,h)*(1-smooth(17,20.5,h))
+ const noon=smooth(7,12,h)*(1-smooth(15,19,h))
+ const warm=day*(1-noon)
+ const middle=smooth(8,13,h)*(1-smooth(15,18.5,h))
+ U.solar.value.set(h<13?(1-middle)*day:0,middle*day,h>=13?(1-middle)*day:0)
+ U.skyTint.value.set(.105+.895*day+.10*warm,.16+.84*day-.22*warm,.29+.71*day-.43*warm)
+ U.lamps.value=.13+1.28*(1-smooth(.12,.93,day))
+ scene.background.setRGB(.90*U.skyTint.value.x,.95*U.skyTint.value.y,.76*U.skyTint.value.z,T.SRGBColorSpace)
+ for(const halo of halos)halo.sprite.material.opacity=halo.opacity*(halo.windowGlow?day:U.lamps.value)
+ specks.material.opacity=.27+.49*day
+ const clock=String(Math.floor(h)).padStart(2,'0')+(h%1?':30':':00')
+ $('hourLabel').textContent=clock;tod.setAttribute('aria-valuetext',clock)
+ $('ambientLabel').textContent=ambient.value+'%'
+ atmosphere.set(+ambient.value,day)
+}
+for(const el of [tod,ambient])el.oninput=()=>{
+ setAtmosphere();try{localStorage.setItem('stillwater.'+el.id,el.value)}catch{}
+ if(el===ambient)atmosphere.unlock()
+}
+setAtmosphere()
 const song=$('music'),volume=$('volume'),state=$('playstate')
 let fileURL='',pausedByUser=false,context,gainNode,waiting=false,held=0,repeatAt=0
 try{volume.value=localStorage.getItem('stillwater.music')??35}catch{}
@@ -841,7 +878,7 @@ const handControls=(()=>{
  menu.visible=false;rig.add(menu)
  const marker=new T.Mesh(new T.SphereGeometry(.007,8,6),new T.MeshBasicMaterial({color:0xffd376,depthTest:false}))
  marker.visible=false;marker.renderOrder=12;rig.add(marker)
- let menuOpen=false,watchSince=null,watchLocked=false,contact=null,contactAt=0,contactLocked=false,menuSignature=''
+ let environmentPage=false,menuOpen=false,watchSince=null,watchLocked=false,contact=null,contactAt=0,contactLocked=false,menuSignature=''
  const localTip=new V(),rel=new V(),watchX=new V(),watchY=new V(),watchZ=new V(),inv=new T.Quaternion(),menuQ=new T.Quaternion()
  const buttons=[]
  function pressRect(id,x,y,w,h,label,action){
@@ -852,7 +889,7 @@ const handControls=(()=>{
  }
  function drawMenu(){
   const labels=['Low','Medium','High','Ultra']
-  const signature=[contact?.id,$('quality').selectedIndex,$('light').value,$('speed').value,$('turn').selectedIndex,volume.value,song.paused,!!fileURL,U.power.value].join('|')
+  const signature=[environmentPage,tod.value,ambient.value,contact?.id,$('quality').selectedIndex,$('light').value,$('speed').value,$('turn').selectedIndex,volume.value,song.paused,!!fileURL,U.power.value].join('|')
   if(signature===menuSignature)return
   menuSignature=signature;buttons.length=0
   mc.fillStyle='#13251f';mc.fillRect(0,0,1024,768);mc.strokeStyle='#abc6a5';mc.lineWidth=6;mc.strokeRect(8,8,1008,752)
@@ -861,6 +898,13 @@ const handControls=(()=>{
   function label(t,y){mc.fillStyle='#d8e7ce';mc.textAlign='left';mc.font='30px system-ui';mc.fillText(t,40,y+38)}
   function val(t,y){mc.fillStyle='#f2dfb8';mc.textAlign='center';mc.font='bold 29px system-ui';mc.fillText(t,720,y+37)}
   function adjust(name,y,change){pressRect(name+'-',550,y,82,55,'−',()=>change(-1));pressRect(name+'+',808,y,82,55,'+',()=>change(1))}
+  pressRect('page',335,591,354,62,environmentPage?'General settings':'Environment',()=>{environmentPage=!environmentPage})
+  if(environmentPage){
+   label('Time of day',150);val($('hourLabel').textContent,150)
+   adjust('time',150,d=>{tod.value=(+tod.value+d+24)%24;tod.oninput()})
+   label('Ambience volume',255);val(ambient.value+'%',255)
+   adjust('ambient',255,d=>{ambient.value=T.MathUtils.clamp(+ambient.value+d*5,0,100);ambient.oninput()})
+  }else{
   label('Graphics',115);val(labels[$('quality').selectedIndex],115)
   adjust('graphics',115,d=>{let q=T.MathUtils.clamp($('quality').selectedIndex+d,0,3);$('quality').selectedIndex=q;U.quality.value=q;detail=q;geo.setDrawRange(0,ends[q]);specks.visible=q>0})
   label('Brightness',192);val(Math.round(+$('light').value*100)+'%',192)
@@ -873,6 +917,7 @@ const handControls=(()=>{
   adjust('volume',423,d=>{volume.value=T.MathUtils.clamp(+volume.value+d*5,0,100);volume.oninput()})
   label('Flashlight',500);pressRect('light',550,500,340,55,U.power.value?'On':'Off',flash)
   pressRect('audio',40,591,280,62,!fileURL?'No music loaded':song.paused?'Play music':'Pause music',()=>{if(fileURL)$('toggle').onclick()})
+  }
   pressRect('exit',704,591,280,62,'Exit VR',()=>{renderer.xr.getSession()?.end()})
   mc.fillStyle='#9db4a6';mc.textAlign='left';mc.font='24px system-ui';mc.fillText('Touch with your right index finger. Load music outside VR.',40,716)
   menuMap.needsUpdate=true

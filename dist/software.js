@@ -9,6 +9,7 @@ export function software(domElement){
  return cache.get(t)
  }
  // Update only wind-affected vertices and cap idle redraws on the software path.
+ let bakedPixels;
  let animated,indices,tick=-1
  function wind(geo,time){
   const {position,uv,breeze}=geo.attributes
@@ -34,12 +35,20 @@ export function software(domElement){
  }
  function render(scene,camera){
  let mesh=scene.children.find(o=>o.isMesh),u=mesh.material.uniforms,tex=[u.lime,u.oak,u.stone,null,null,u.grove,u.grove,u.grove,u.ao,u.depthMap,u.sprayMap,null,u.grove].map(t=>t&&pixels(t.value))
+ const atlas=u.atlas.value.image
+ if(!bakedPixels&&atlas?.naturalWidth){
+  const cv=document.createElement('canvas');cv.width=atlas.width;cv.height=atlas.height
+  const cx=cv.getContext('2d');cx.drawImage(atlas,0,0);bakedPixels=cx.getImageData(0,0,cv.width,cv.height).data
+ }
+ const sky=u.skyTint.value.toArray(),solar=u.solar.value
  camera.updateWorldMatrix(true,false)
  let m=matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).elements
- let time=Math.floor(u.clock.value*6)/6;let key=m.join()+[time,u.power.value,u.gain.value,cache.size].join()
+ let time=Math.floor(u.clock.value*6)/6;let key=m.join()+[time,u.power.value,u.gain.value,...sky,cache.size].join()
  if(key==last)return;last=key
  let {position:P,normal:N,tint:C,kind:K,uv:UV}=mesh.geometry.attributes,p=wind(mesh.geometry,time),n=N.array,col=C.array,out=img.data
- depth.fill(0);out.fill(255)
+ depth.fill(0)
+ const background=scene.background.getHex()
+ new Uint32Array(out.buffer).fill((255<<24)|((background&255)<<16)|(background&65280)|(background>>>16))
  let verts=new Float64Array(3*5),clip=new Float64Array(4*5)
  for(let i=0;i<Math.min(p.length,mesh.geometry.drawRange.count*3);i+=9){
  let k=K.array[i/3],nx=n[i],ny=n[i+1],nz=n[i+2],count=0
@@ -78,7 +87,7 @@ export function software(domElement){
   let fog=1-Math.exp(-.048*Math.max(0,-x-5,-z-26))
   for(let j=0;j<3;j++){
    let color=col[i+j]*(k>=10&&tex[k]?tex[k][idx+j]*(k==10?1.41:1):255*(.78+.26*ny))
-   out[o*4+j]=(color*(1-fog)+[225,244,194][j]*fog)*u.gain.value
+   out[o*4+j]=(color*(1-fog)+[225,244,194][j]*fog)*u.gain.value*sky[j]
   }
   continue
  }
@@ -91,15 +100,21 @@ export function software(domElement){
  let light=z> -10.5?.275+.53*Math.exp(-.43*(x+5))+sun*.62:z< -19?.28+(-z-19)*.084:.25
  light+=ny*.095
  if(z< -19&&y<.1&&z< -21.6&&z> -25.1&&Math.abs((x+.38*(26+z))*2-Math.round((x+.38*(26+z))*2))>.08&&Math.abs(((26+z)*.84-.72)/.55-Math.round(((26+z)*.84-.72)/.55))>.08)light+=.29
- if(z< -10.5&&z> -19)light+=.6/(1+x*x+(y-2.8)**2+(z-4*Math.round(z/4))**2)
  if(y<.15&&tex[8])light*=tex[8][4*(Math.floor((x+6)*512/12)+512*Math.floor((z+28)*512/40))]/255
- if(u.power.value)light+=1.1*Math.max(0,1-13*((X/w-.5)**2+(Y/h-.5)**2))/(1+d*d*.05)
- let glow=z> -10.5?1/(.7+(x-4)**2+(y-1.6)**2+(z-1.69-6*Math.round((z-1.69)/6))**2):0
- if(z> -10.5)glow+=.57/(.8+(x-.65)**2+(y-3.2)**2+(z-2.45-6*Math.round((z-2.45)/6))**2)
+ let glow=0
+ if(bakedPixels){
+  const ix=Math.max(0,Math.min(39,Math.floor((x+5)*4))),iy=Math.max(0,Math.min(19,Math.floor((y+.07)*4))),iz=Math.max(0,Math.min(147,Math.floor((z+26.25)*4)))
+  const off=4*(ix+40*(iy%5)+200*(iz+148*Math.floor(iy/5)))
+  light+=(solar.x*bakedPixels[off]+solar.z*bakedPixels[off+2])/255*.63-(1-solar.y)*sun*.62*(z> -10.5?1:0)
+  glow=bakedPixels[off+200*592*4]/255*u.lamps.value
+ }
+ const torch=u.power.value?1.1*Math.max(0,1-13*((X/w-.5)**2+(Y/h-.5)**2))/(1+d*d*.05):0
  for(let j=0;j<3;j++){
  let value=col[i+j]*(k===7?(.85+.15*Math.cos(S/.42*18.85))*(140+100*light):tex[k]?tex[k][idx+j]*(k==6?.94:k>=5?1.27:k==0?1.6:1.95):255)
- if(k<4)value*=light*(j==2?.82:j==1?1.06:.95)+glow*(j==0?1.4:j==1?.74:.25)
- out[o*4+j]=(value+((j==0?76:j==1?103:92)-value)*Math.min(.56,d*.023))*u.gain.value
+ if(k<4)value*=(light*sky[j]+torch)*(j==2?.82:j==1?1.06:.95)+glow*(j==0?1.4:j==1?.74:.25)
+ if(k===4)value*=.19*sky[j]+u.lamps.value*[.92,.83,.67][j]
+ if(k>4)value*=sky[j]+.55*glow
+ out[o*4+j]=(value+((j==0?76:j==1?103:92)*sky[j]-value)*Math.min(.56,d*.023))*u.gain.value
  }
  }
  }

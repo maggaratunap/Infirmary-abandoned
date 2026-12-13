@@ -13,6 +13,10 @@
 <button id="vr" title="Enter VR" aria-label="Enter VR"><svg viewBox="0 0 24 24"><path d="M2 7Q2 5 5 5H19Q22 5 22 7V17Q22 20 17 19L13 15H11L7 19Q2 20 2 17Z"/><circle cx="7" cy="11" r="2"/><circle cx="17" cy="11" r="2"/></svg><span>Enter VR</span></button></nav>
 <div id="tips"><kbd>WASD</kbd> Move <kbd>Drag</kbd> Look <kbd>F</kbd> Flashlight</div><div id="notice" hidden></div><div id="stick" hidden><i></i></div>
 <dialog id="panel"><button id="close" aria-label="Close">✕</button><h2>Settings</h2>
+<label for="tod">Time of day <output id="hourLabel">14:00</output></label>
+<input id="tod" type="range" min="0" max="23.5" step=".5" value="14" style="width:100%">
+<label for="ambient">Ambience <output id="ambientLabel">35%</output></label>
+<input id="ambient" type="range" min="0" max="100" step="1" value="35" style="width:100%">
 <div id="sound"><label for="volume">Music volume <output id="level" for="volume">35%</output></label>
 <input id="volume" type="range" min="0" max="100" step="1" value="35">
 <div id="track"><div id="fileTitle">Play music from this device</div><span id="playstate">No file selected</span>
