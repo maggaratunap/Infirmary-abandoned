@@ -22,7 +22,11 @@ export function software(domElement){
   for(const i of indices){
    const k=3*i,x=position.array[k],y=position.array[k+1],z=position.array[k+2],b=breeze.array[i]
    const phase=time*.69-z*.59-x*.42,w=Math.sin(phase)+.29*Math.sin(phase*1.64+1.3)
-   if(b<0){
+   if(b>20){
+    const pivot=b-40,dx=x-.65,dz=z-pivot,a=time*.77
+    animated[k]=.65+Math.cos(a)*dx+Math.sin(a)*dz
+    animated[k+2]=pivot-Math.sin(a)*dx+Math.cos(a)*dz
+   }else if(b<0){
     const t=1-uv.array[2*i+1],u=uv.array[2*i],a=phase-1.95*t+u*.68
     const f=t*(.122+.087*Math.sin(a)+.034*Math.sin(1.7*a+2*u)),g=t*t*.074*w
     animated[k]=x+(b===-1?f:g);animated[k+1]=y+t*t*(.023+.016*w);animated[k+2]=z+(b===-1?g:f)
@@ -34,7 +38,7 @@ export function software(domElement){
   return animated
  }
  function render(scene,camera){
- let mesh=scene.children.find(o=>o.isMesh),u=mesh.material.uniforms,tex=[u.lime,u.oak,u.stone,null,null,u.grove,u.grove,u.grove,u.ao,u.depthMap,u.sprayMap,null,u.grove].map(t=>t&&pixels(t.value))
+ let mesh=scene.children.find(o=>o.isMesh),u=mesh.material.uniforms,tex=[u.lime,u.oak,u.stone,null,null,u.grove,u.grove,u.grove,u.ao,u.depthMap,u.sprayMap,null,u.grove,u.propMap].map(t=>t&&pixels(t.value))
  const atlas=u.atlas.value.image
  if(!bakedPixels&&atlas?.naturalWidth){
   const cv=document.createElement('canvas');cv.width=atlas.width;cv.height=atlas.height
@@ -82,7 +86,7 @@ export function software(domElement){
  if(k>=5){S=(a*clip[3]+f*clip[b+3]+g*clip[b+8])*d;V=(a*clip[4]+f*clip[b+4]+g*clip[b+9])*d}
  if(k==7){S*=.42;V*=2}
  let idx=((Math.floor(S*512)&511)+(Math.floor(-V*512)&511)*512)*4
- if(k>=8){
+ if(k>=8&&k<=12){
   if(k===10&&(!tex[10]||tex[10][idx+3]<95)){depth[o]=previous;continue}
   let fog=1-Math.exp(-.048*Math.max(0,-x-5,-z-26))
   for(let j=0;j<3;j++){
@@ -91,7 +95,7 @@ export function software(domElement){
   }
   continue
  }
- let sunZ=z+.47*(x+5),H=y+.55*(x+5),sun=H>.35&&H<4&&Math.abs(sunZ-Math.round(sunZ/3)*3)<1.18&&Math.abs(sunZ/.6-Math.round(sunZ/.6))>.05&&Math.abs((H-.35)/.61-Math.round((H-.35)/.61))>.045?Math.max(0,-nx+.55*ny+.47*nz):0
+ let sunZ=z+.47*(x+5),H=y+.55*(x+5),sun=H>=0&&H<4.4&&Math.abs(sunZ)<11?Math.max(0,-nx+.55*ny+.47*nz):0
  if(sun&&tex[9]){
  const bias=(x+4.84)*255/12
  const shadow=tex[9][4*(Math.floor((sunZ/22+.5)*512)+512*Math.floor((1-H/4.4)*512))]
@@ -113,7 +117,8 @@ export function software(domElement){
  let value=col[i+j]*(k===7?(.85+.15*Math.cos(S/.42*18.85))*(140+100*light):tex[k]?tex[k][idx+j]*(k==6?.94:k>=5?1.27:k==0?1.6:1.95):255)
  if(k<4)value*=(light*sky[j]+torch)*(j==2?.82:j==1?1.06:.95)+glow*(j==0?1.4:j==1?.74:.25)
  if(k===4)value*=.19*sky[j]+u.lamps.value*[.92,.83,.67][j]
- if(k>4)value*=sky[j]+.55*glow
+ if(k===13)value= (tex[k]?tex[k][idx+j]:160)*(.1*sky[j]+light*sky[j]+torch+glow*[1.22,.77,.40][j])
+ if(k>4&&k<13)value*=sky[j]+.55*glow
  out[o*4+j]=(value+((j==0?76:j==1?103:92)*sky[j]-value)*Math.min(.56,d*.023))*u.gain.value
  }
  }

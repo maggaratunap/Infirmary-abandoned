@@ -1,3 +1,4 @@
+import {loadProps} from './props.js'
 import {ambience} from './atmosphere.js'
 import * as T from './three.module.min.js'
 const $=s=>document.getElementById(s), touch=navigator.maxTouchPoints>0, V=T.Vector3, pi=Math.PI
@@ -28,13 +29,18 @@ function texField(){
 }
 const lightAtlas=new T.TextureLoader().load('./lighting.png')
 lightAtlas.flipY=false;lightAtlas.generateMipmaps=false;lightAtlas.minFilter=T.LinearFilter
-const U={atlas:{value:lightAtlas},solar:{value:new V(0,1,0)},skyTint:{value:new V(1,1,1)},lamps:{value:.2},sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
+const U={propMap:{value:tex("props/ward")},atlas:{value:lightAtlas},solar:{value:new V(0,1,0)},skyTint:{value:new V(1,1,1)},lamps:{value:.2},sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
 const material=new T.ShaderMaterial({uniforms:U,side:T.DoubleSide,vertexShader:`
 attribute float breeze;uniform float clock;attribute vec3 tint;attribute float kind;
 varying vec3 p,n,c;varying vec2 st;varying float k;
 void main(){p=position;
 n=normal;
-if(breeze!=0.){
+if(breeze>20.){
+ vec2 pivot=vec2(.65,breeze-40.);
+ float a=clock*.77,cs=cos(a),sn=sin(a);
+ mat2 turn=mat2(cs,-sn,sn,cs);
+ p.xz=pivot+turn*(p.xz-pivot);n.xz=turn*n.xz;
+}else if(breeze!=0.){
  float phase=clock*.69-p.z*.59-p.x*.42;
  float wind=sin(phase)+.29*sin(phase*1.64+1.3);
  if(breeze<0.){
@@ -55,7 +61,7 @@ if(breeze!=0.){
 }
 c=tint;st=uv;k=kind;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}
 `,fragmentShader:`
-uniform sampler2D field,reflection;uniform float ready,mirrorPass;uniform mat4 projectMirror;
+uniform sampler2D propMap,field,reflection;uniform float ready,mirrorPass;uniform mat4 projectMirror;
 vec2 sliceAt(vec2 xz,float layer){
  return textureLod(field,(vec2(mod(layer,8.),floor(layer/8.))+clamp(xz,vec2(.005,.0014),vec2(.995,.9986)))/vec2(8.,6.),0.).rg;
 }
@@ -81,11 +87,11 @@ float grid(float a,float b){return smoothstep(.012,.047,abs(fract(a/b+.5)-.5)*b)
 float visibleSun(vec3 P){
  float X=P.x+5.,Z=P.z+.47*X,H=P.y+.55*X;
  vec2 uv=vec2(Z/22.+.5,H/4.4);
- float m=(1.-smoothstep(1.06,1.23,abs(mod(Z+1.5,3.)-1.5)))*smoothstep(.31,.41,H)*(1.-smoothstep(3.94,4.06,H))*grid(Z,.6)*grid(H-.35,.61);
- return m*smoothstep(X-.09,X-.017,texture2D(depthMap,uv).r*12.);
+ if(abs(Z)>11.||H<0.||H>=4.4)return 0.;
+ return smoothstep(X-.09,X-.017,texture2D(depthMap,uv).r*12.);
 }
 void main(){
-if(k>7.5){
+if(k>7.5&&k<12.5){
  vec3 eye=p-cameraPosition;
  float distanceOut=max(-5.-p.x,-26.-p.z);
  float shade=texture2D(lime,p.xz*.111).r;
@@ -197,11 +203,12 @@ if(k>2.5&&k<3.5&&p.y>2.95&&pendant<.55)col*=.43;
 if(k>3.5&&k<4.5&&p.y>2.7&&p.z< -10.5)col*=.9+.07*sin(clock*1.35+p.z);
 
 if(k>5.5&&k<6.5)col=texture2D(grove,st).rgb*illumination*c*1.48;
-if(k>6.5){
+if(k>6.5&&k<7.5){
  float linen=.88+.16*texture2D(lime,st*vec2(.42,2.)).g;
  float fold=.85+.15*cos(st.x*18.84956);
  col=c*linen*fold*(skyTint*(vec3(.49,.49,.39)+.14*abs(dot(N,V)))+.52*illumination);
 }
+if(k>12.5)col=texture2D(propMap,st).rgb*(.10*skyTint+illumination);
 float fog=1.-exp(-(.021+.044*exp(-max(p.y,0.)*2.4))*dist);
 
 col=mix(col,mix(vec3(.13,.23,.26),vec3(.32,.41,.345),room)*skyTint,fog);
@@ -221,26 +228,22 @@ col=mix(col,.86+.14*(1.-exp(-4.15*(col-.76))),step(vec3(.76),col));
 gl_FragColor=vec4(col*(mirrorPass<-.5?1.:gain),1.);
 }`})
 const moving=[]
-function curtain(west,center,side){
+const props=await loadProps(),animatedProps=[]
+function prop(name,x,y,z,w,h,d,angle=0){
+ const {vertices:v,indices}=props[name],cs=Math.cos(angle),sn=Math.sin(angle)
  const start=data.kind.length
- const width=west?.48:.62,top=west?4.13:3.59,height=west?3.74:2.79
- // Retain the environment seed when replacing the original individual strips.
- const lengths=Array.from({length:west?6:8},()=>rand())
- const cloth=new T.PlaneGeometry(1,1,16,10),a=cloth.attributes
- for(let i=0;i<a.position.count;i++){
-  let u=a.uv.getX(i),t=1-a.uv.getY(i)
-  let fold=u*6*pi+.24*t*Math.sin(center+u*4),depth=Math.cos(fold)*(.039+.012*t)
-  let across=center+side*((west?1.37:0)-u*width*(1+.13*t)+.067*Math.sin(pi*t))
-  let y=top-t*height+t*t*(.026*Math.sin(fold)+.032*lengths[0])
-  if(west)a.position.setXYZ(i,-4.66+depth,y,across)
-  else a.position.setXYZ(i,across,y,-25.64+depth)
+ for(const index of indices){
+  const j=index*9,px=v[j]*w/30000,pz=v[j+2]*d/30000
+  data.position.push(x+cs*px+sn*pz,y+v[j+1]*h/30000,z-sn*px+cs*pz)
+  data.normal.push((cs*v[j+3]+sn*v[j+5])/30000,v[j+4]/30000,(-sn*v[j+3]+cs*v[j+5])/30000)
+  data.uv.push(v[j+6]/30000,v[j+7]/30000);data.tint.push(1,1,1);data.kind.push(13)
  }
- cloth.computeVertexNormals()
- if((west&&side<0)||(!west&&side>0))for(let i=0;i<a.normal.count;i++){
-  a.normal.setXYZ(i,-a.normal.getX(i),-a.normal.getY(i),-a.normal.getZ(i))
- }
- emit(cloth,0xe2d3a9,7)
- moving.push([start,data.kind.length,west?-1:-2])
+ if(['fan','fern','curtain'].includes(name))animatedProps.push({name,start,indices,v,z})
+}
+function curtain(west,center,side){
+ const w=west?.53:.66
+ if(west)prop('curtain',-4.59,.39,center+side*(1.32-w/2),w,3.74,.14,pi/2)
+ else prop('curtain',center+side*w/2,.80,-25.61,w,2.79,.14)
 }
 let data={position:[],normal:[],uv:[],tint:[],kind:[]}
 function emit(g,color,k=0){
@@ -287,13 +290,10 @@ if(z>0)box(0,1.25,z,2.1,2.5,.13,wood)
 for(let z=-9;z<=9;z+=3){
 for(let y of [.18,4.34])box(-5,y,z,.38,y<1?.36:.57,3,wall,0)
 for(let j of [-1,1])box(-5,2.2,z+j*1.36,.39,4.4,.3,wall,0)
-for(let i=0;i<=4;i++)box(-4.96,2.2,z-1.2+.6*i,.14,3.8,i%2?.034:.09,dark)
-for(let j=0;j<=6;j++)box(-4.95,.35+j*.61,z,.16,j==5?.13:.045,2.46,dark)
-box(-4.84,.33,z,.58,.11,2.72,wood)
+prop('window',-4.97,.32,z,2.72,3.79,.35,pi/2)
 for(let side of [-1,1])curtain(true,z,side)
 }
-for(let x=-4;x<=4;x+=.5)box(x,1.8,-26,.055,3.6,.16,dark)
-for(let j=0;j<6;j++)box(0,.72+j*.55,-26,8,.065,.16,dark)
+for(let x of [-2.68,0,2.68])prop('window',x,.72,-26,2.69,2.83,.26)
 for(let y of [.36,3.53])box(0,y,-26,8,y<1?.72:.28,.28,wall,0)
 const glowTex=document.createElement('canvas');glowTex.width=glowTex.height=128
 let gc=glowTex.getContext('2d'),grad=gc.createRadialGradient(64,64,0,64,64,64)
@@ -322,16 +322,18 @@ if(z==-4.5||z==1.5||z==7.5){
  }
  glow(X,3.17,Z,2.55,0xffc078,.42)
 }else{
-for(let i=0;i<2;i++)box(.65,3.64,z+.95,1.99,.042,.19,dark,1,i*pi/2+.46+z*.74,.03,.16)
-rod([.65,3.6,z+.95],[.65,4.6,z+.95],.028,iron)
-ball(.65,3.64,z+.95,.18,.13,.18,gold,3);ball(.65,3.51,z+.95,.12,.09,.12,0xffedaf,4)
+prop('fan',.65,3.52,z+.95,1.99,1.08,1.75)
 }
 
+}
+for(let z of [-9,-3,3,9]){
+ prop('radiator',-4.68,0,z,1.16,.71,.32,pi/2);block(-4.68,z,.32,1.16)
 }
 for(let x of [-2.22,4.73,-4.65])box(x,4.44,0,.46,.34,21,wall,0)
 function seat(x,z,w,a,c){
 let b=(u,y,v,W,H,D,C,K=1)=>(K===0?soft:box)(x+Math.cos(a)*u+Math.sin(a)*v,y,z-Math.sin(a)*u+Math.cos(a)*v,W,H,D,C,K,a)
 block(x,z,Math.abs(Math.cos(a))*w+Math.abs(Math.sin(a))*.85,Math.abs(Math.sin(a))*w+Math.abs(Math.cos(a))*.85)
+if(w<1.5){prop('chair',x,0,z,w,1.13,.88,a);return}
 for(let i of [-1,1]){
 for(let j of [-1,1])b(i*(w/2-.09),.21,j*.33,.094,.42,.094,dark)
 b(i*(w/2-.055),.51,0,.11,.48,.85,wood);b(i*(w/2-.055),.77,0,.14,.055,.89,dark)}
@@ -349,14 +351,9 @@ box(x,.55,z,w,.095,d,wood);box(x,.21,z,w-.08,.05,d-.08,dark)
 for(let i=0;i<4;i++)box(x+rand()*.35-.2,.606+i*.024,z+rand()*.15,.24,.023,.32,i%2?0xb6a581:0x6d3727,0,rand())
 }
 function plant(x,z,h){
-block(x,z,.43,.43);rod([x,0,z],[x,.42,z],.16,0x9c6041,0,.25);rod([x,.37,z],[x,.45,z],.269,0xa47049,0)
-const first=data.kind.length
-for(let i=0;i<24;i++){
-let a=rand()*6.28,l=(.32+rand()*.66)*h,r=.15+rand()*.48,X=x+r*Math.cos(a),Z=z+r*Math.sin(a)
-rod([x,.4,z],[X,l+.38,Z],.009,0x536224,3,.004,4)
-emit(new T.OctahedronGeometry(1).scale(.09,.035,.32).rotateX(rand()-.65).rotateY(pi/2-a).translate(X,l+.38,Z),[0x627626,0x9ead3c,0x465d21][i%3],0)
-}
-moving.push([first,data.kind.length,1])
+block(x,z,.43,.43)
+ prop('fern',x,0,z,h*1.03,h,h*.88)
+
 }
 for(let z of [-6,0,6]){
 seat(3.9,z,2.45,-pi/2,0x59705d);seat(2.31,z-1.82,1.04,.28+z*.084,0x9b613f);seat(2.31,z+1.82,1.04,2.88+z*.044,0x9b613f)
@@ -385,11 +382,8 @@ if(z%4==0){box(0,2.79,z,1.15,.08,.19,0xffe6b3,4);glow(0,2.7,z,1.8,0xffebbc,.36)}
 for(let [x,z] of [[-2.79,-22]]){
 let w=Math.abs(x)>2?1.48:.84
 block(x,z,w,2.18)
-for(let i of [-1,1]){
-for(let j of [-1,1])rod([x+i*w*.5,0,z+j*1.06],[x+i*w*.5,1.12,z+j*1.06],.035,iron)
-for(let y of [.57,.99,1.09])box(x,y,z+i*1.06,w,.044,.044,iron,3)
-for(let j=-3;j<=3;j++)box(x+w*j/8,.81,z+i*1.06,.02,.43,.02,iron,3)}
-soft(x,.51,z,w,.17,2.07,0xd2c6a4,0);soft(x,.62,z+.33,w+.05,.16,1.39,0x885240,0);ball(x,.65,z-.73,w*.41,.12,.29,0xe3d9bc)
+prop('bed',x,0,z,1.12,1.10,2.18)
+ prop('trolley',x+1.14,0,z+.68,.66,.86,.48);block(x+1.14,z+.68,.66,.48)
 }
 table(0,-24.84,1.56,.75);seat(.25,-23.7,1,2.9,0x666443);plant(3,-25,1.66);plant(-3,-25,1.22)
 // Salvaged upright piano on the east wall
@@ -572,6 +566,12 @@ for(let [start,end,type] of moving)for(let i=start;i<end;i++){
  const y=data.position[3*i+1]
  data.breeze[i]=type<0?type:type===1?Math.max(0,y-.415)*.79:
  type===2?Math.max(0,4.24-y)*.63:Math.max(0,y-.015)*1.32
+}
+for(const {name,start,indices,v,z} of animatedProps){
+ for(let i=0;i<indices.length;i++){
+  const weight=v[indices[i]*9+8]/30000
+  data.breeze[start+i]=name==='fan'?(weight?40+z:0):weight*(name==='fern'?1:.8)
+ }
 }
 for(let i=interiorCount;i<data.kind.length;i++)if(data.kind[i]===10)data.breeze[i]=data.uv[2*i+1]*1.1
 const geo=new T.BufferGeometry()
