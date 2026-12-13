@@ -720,7 +720,7 @@ function adjustMusic(direction,time){
 let keys={},sx=0,sy=0,look,joy,last=0,latch=false,wasA=false,wasB=false
 const stick=$('stick'),panelUI=$('panel'),tips=$('tips')
 const help=document.createElement('p')
-help.textContent='Quest hands · Left thumb + index pinch and move your hand to walk. Right thumb + index pinch and slide sideways to turn. Right thumb + middle pinch toggles the flashlight. Release to stop. Enable hand tracking on your headset.'
+help.textContent='Quest hands · Left thumb + index pinch and move your hand to walk. Right thumb + index pinch and slide sideways to turn. Right thumb + middle pinch toggles the flashlight. Release to stop. Touch the MENU button on your left wrist with your right index to adjust VR settings. Enable hand tracking on your headset.'
 panelUI.insertBefore(help,$('home'))
 function hide(){tips.style.opacity=0}
 function flash(){U.power.value=1-U.power.value;$('torch').classList.toggle('on',!!U.power.value)}
@@ -780,19 +780,147 @@ const handControls=(()=>{
  const ends=[4,9,14,19,24],edges=[]
  for(let i=1;i<25;i++)edges.push([i===1||i===5||i===10||i===15||i===20?0:i-1,i])
  const states={}
- const dotGeo=new T.SphereGeometry(.009,6,4),temp=new T.Object3D()
+ const skinMat=new T.MeshStandardMaterial({color:0xb98c6e,roughness:.89,metalness:0})
+ const cuffMat=new T.MeshStandardMaterial({color:0x47574a,roughness:.96})
+ const hemi=new T.HemisphereLight(0xe6efc9,0x49493e,1.65),key=new T.DirectionalLight(0xffe9c6,2.05)
+ key.position.set(-4,7,4);scene.add(hemi,key)
+ const sphereGeo=new T.SphereGeometry(1,12,8),shaftGeo=new T.CylinderGeometry(1,1,1,10,1)
+ const temp=new T.Object3D(),basis=new T.Matrix4(),up=new V(0,1,0),dir=new V(),cross=new V(),normal=new V(),along=new V()
+ const fingerEdges=edges.filter(([a,b])=>a!==0||b===1)
+ function stamp(mesh,i,pos,scale,q){
+  temp.position.copy(pos);temp.scale.copy(scale);temp.quaternion.copy(q);temp.updateMatrix();mesh.setMatrixAt(i,temp.matrix)
+ }
+ const identity=new T.Quaternion(),segmentQ=new T.Quaternion(),size=new V(),center=new V()
+ function model(s,name){
+  const j=s.joints
+  // Use the tracked knuckle spacing and wrist-to-knuckle length to fit a broad palm.
+  along.copy(j[11]).sub(j[0]);const length=Math.max(.052,along.length());along.normalize()
+  cross.copy(j[6]).sub(j[21]);const width=Math.max(.052,cross.length());cross.addScaledVector(along,-cross.dot(along)).normalize()
+  normal.crossVectors(cross,along).normalize()
+  if(name==='right')normal.negate()
+  // A right-handed local basis for the palm ellipsoid.
+  dir.crossVectors(along,normal).normalize()
+  basis.makeBasis(dir,along,normal);s.palm.quaternion.setFromRotationMatrix(basis)
+  s.palm.position.copy(j[0]).lerp(j[11],.54);s.palm.scale.set(width*.68,length*.65,.018)
+  s.cuff.position.copy(j[0]).addScaledVector(along,-.018)
+  s.cuff.quaternion.copy(s.palm.quaternion);s.cuff.scale.set(width*.46,.023,.018)
+  s.dorsal.copy(normal);s.longitudinal.copy(along)
+  for(let i=1;i<25;i++){
+   const r=s.radii[i];stamp(s.fingers,i-1,j[i],size.setScalar(r),identity)
+  }
+  for(let i=0;i<fingerEdges.length;i++){
+   const [a,b]=fingerEdges[i];dir.copy(j[b]).sub(j[a]);const len=Math.max(.001,dir.length())
+   segmentQ.setFromUnitVectors(up,dir.normalize())
+   const radius=Math.min(s.radii[a],s.radii[b])*.99
+   center.copy(j[a]).lerp(j[b],.5)
+   stamp(s.segments,i,center,size.set(radius,len+.004,radius),segmentQ)
+  }
+  s.fingers.instanceMatrix.needsUpdate=s.segments.instanceMatrix.needsUpdate=true
+ }
  for(const name of ['left','right']){
-  const group=new T.Group(),color=name==='left'?0x91ebc9:0xf1d8a1
-  const dots=new T.InstancedMesh(dotGeo,new T.MeshBasicMaterial({color,transparent:true,opacity:.86}),25)
-  dots.frustumCulled=false
-  const lineGeo=new T.BufferGeometry()
-  const positions=new Float32Array(edges.length*6)
-  lineGeo.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage))
-  const lines=new T.LineSegments(lineGeo,new T.LineBasicMaterial({color,transparent:true,opacity:.6}))
-  lines.frustumCulled=false;group.add(dots,lines);group.visible=false;rig.add(group)
-  const ring=new T.Mesh(new T.TorusGeometry(.025,.003,5,22),new T.MeshBasicMaterial({color:0xfff0b6,depthTest:false}))
+  const group=new T.Group()
+  const fingers=new T.InstancedMesh(sphereGeo,skinMat,24),segments=new T.InstancedMesh(shaftGeo,skinMat,fingerEdges.length)
+  fingers.frustumCulled=segments.frustumCulled=false
+  const palm=new T.Mesh(sphereGeo,skinMat),cuff=new T.Mesh(sphereGeo,cuffMat)
+  group.add(palm,cuff,fingers,segments);group.visible=false;rig.add(group)
+  const ring=new T.Mesh(new T.TorusGeometry(.022,.0028,5,22),new T.MeshBasicMaterial({color:0xfff0b6,depthTest:false}))
   ring.visible=false;ring.renderOrder=9;group.add(ring)
-  states[name]={group,dots,lines,positions,ring,joints:jointNames.map(()=>new V()),anchor:new V(),center:new V(),right:new V(),forward:new V(),pinch:false,middle:false,armed:false}
+  states[name]={group,fingers,segments,palm,cuff,ring,joints:jointNames.map(()=>new V()),radii:new Float32Array(25),dorsal:new V(),longitudinal:new V(),anchor:new V(),center:new V(),right:new V(),forward:new V(),pinch:false,middle:false,armed:false}
+ }
+ // The app menu uses a physical wrist button. No palm-up pinch or system gesture.
+ const watchCanvas=document.createElement('canvas');watchCanvas.width=256;watchCanvas.height=128
+ const wc=watchCanvas.getContext('2d')
+ wc.fillStyle='#14261e';wc.fillRect(0,0,256,128);wc.strokeStyle='#ead5a3';wc.lineWidth=8;wc.strokeRect(5,5,246,118)
+ wc.textAlign='center';wc.fillStyle='#f6e6be';wc.font='bold 35px system-ui';wc.fillText('MENU',128,60);wc.font='22px system-ui';wc.fillText('Touch here',128,94)
+ const watchMap=new T.CanvasTexture(watchCanvas);watchMap.colorSpace=T.SRGBColorSpace
+ const watch=new T.Mesh(new T.PlaneGeometry(.064,.032),new T.MeshBasicMaterial({map:watchMap,side:T.DoubleSide}))
+ watch.visible=false;rig.add(watch)
+ const menuCanvas=document.createElement('canvas');menuCanvas.width=1024;menuCanvas.height=768
+ const mc=menuCanvas.getContext('2d'),menuMap=new T.CanvasTexture(menuCanvas);menuMap.colorSpace=T.SRGBColorSpace
+ const menu=new T.Mesh(new T.PlaneGeometry(.59,.4425),new T.MeshBasicMaterial({map:menuMap,side:T.DoubleSide}))
+ menu.visible=false;rig.add(menu)
+ const marker=new T.Mesh(new T.SphereGeometry(.007,8,6),new T.MeshBasicMaterial({color:0xffd376,depthTest:false}))
+ marker.visible=false;marker.renderOrder=12;rig.add(marker)
+ let menuOpen=false,watchSince=null,watchLocked=false,contact=null,contactAt=0,contactLocked=false,menuSignature=''
+ const localTip=new V(),rel=new V(),watchX=new V(),watchY=new V(),watchZ=new V(),inv=new T.Quaternion(),menuQ=new T.Quaternion()
+ const buttons=[]
+ function pressRect(id,x,y,w,h,label,action){
+  buttons.push({id,x,y,w,h,action})
+  mc.fillStyle=contact?.id===id?'#a6bfa0':'#364b40';mc.fillRect(x,y,w,h)
+  mc.strokeStyle='#7d987c';mc.lineWidth=2;mc.strokeRect(x,y,w,h)
+  mc.fillStyle=contact?.id===id?'#13231b':'#f2e6c5';mc.textAlign='center';mc.font='bold 27px system-ui';mc.fillText(label,x+w/2,y+h/2+9)
+ }
+ function drawMenu(){
+  const labels=['Low','Medium','High','Ultra']
+  const signature=[contact?.id,$('quality').selectedIndex,$('light').value,$('speed').value,$('turn').selectedIndex,volume.value,song.paused,!!fileURL,U.power.value].join('|')
+  if(signature===menuSignature)return
+  menuSignature=signature;buttons.length=0
+  mc.fillStyle='#13251f';mc.fillRect(0,0,1024,768);mc.strokeStyle='#abc6a5';mc.lineWidth=6;mc.strokeRect(8,8,1008,752)
+  mc.textAlign='left';mc.fillStyle='#f3e5c2';mc.font='bold 43px Georgia';mc.fillText('Stillwater · Settings',40,65)
+  pressRect('close',861,24,123,56,'Close',closeMenu)
+  function label(t,y){mc.fillStyle='#d8e7ce';mc.textAlign='left';mc.font='30px system-ui';mc.fillText(t,40,y+38)}
+  function val(t,y){mc.fillStyle='#f2dfb8';mc.textAlign='center';mc.font='bold 29px system-ui';mc.fillText(t,720,y+37)}
+  function adjust(name,y,change){pressRect(name+'-',550,y,82,55,'−',()=>change(-1));pressRect(name+'+',808,y,82,55,'+',()=>change(1))}
+  label('Graphics',115);val(labels[$('quality').selectedIndex],115)
+  adjust('graphics',115,d=>{let q=T.MathUtils.clamp($('quality').selectedIndex+d,0,3);$('quality').selectedIndex=q;U.quality.value=q;detail=q;geo.setDrawRange(0,ends[q]);specks.visible=q>0})
+  label('Brightness',192);val(Math.round(+$('light').value*100)+'%',192)
+  adjust('brightness',192,d=>{$('light').value=T.MathUtils.clamp(+$('light').value+d*.1,.6,2);$('light').oninput({target:$('light')})})
+  label('Walk speed',269);val((+$('speed').value).toFixed(1),269)
+  adjust('speed',269,d=>{$('speed').value=T.MathUtils.clamp(+$('speed').value+d*.2,.6,3)})
+  label('Turning',346)
+  pressRect('turn',550,346,340,55,$('turn').selectedIndex?'Smooth':'Snap 30°',()=>{$('turn').selectedIndex=1-$('turn').selectedIndex;latch=false})
+  label('Music volume',423);val(volume.value+'%',423)
+  adjust('volume',423,d=>{volume.value=T.MathUtils.clamp(+volume.value+d*5,0,100);volume.oninput()})
+  label('Flashlight',500);pressRect('light',550,500,340,55,U.power.value?'On':'Off',flash)
+  pressRect('audio',40,591,280,62,!fileURL?'No music loaded':song.paused?'Play music':'Pause music',()=>{if(fileURL)$('toggle').onclick()})
+  pressRect('exit',704,591,280,62,'Exit VR',()=>{renderer.xr.getSession()?.end()})
+  mc.fillStyle='#9db4a6';mc.textAlign='left';mc.font='24px system-ui';mc.fillText('Touch with your right index finger. Load music outside VR.',40,716)
+  menuMap.needsUpdate=true
+ }
+ function suppress(){for(const s of Object.values(states)){s.pinch=s.middle=s.armed=false;s.ring.visible=false}}
+ function closeMenu(){menuOpen=false;menu.visible=false;marker.visible=false;contact=null;contactLocked=true;suppress();menuSignature=''}
+ function openMenu(pose){
+  menuOpen=true;menu.visible=true;contact=null;contactLocked=true;menuSignature='';suppress()
+  menu.position.set(0,-.18,-.49).applyQuaternion(orientation).add(new V(pose.position.x,pose.position.y,pose.position.z))
+  menu.quaternion.copy(orientation);drawMenu()
+ }
+ function checkMenu(pose,time){
+  const l=states.left,r=states.right
+  watch.visible=l.group.visible
+  if(watch.visible){
+   watch.position.copy(l.joints[0]).addScaledVector(l.longitudinal,.025).addScaledVector(l.dorsal,.024)
+   watchY.copy(l.longitudinal);watchZ.copy(l.dorsal)
+   watchX.crossVectors(watchY,watchZ).normalize()
+   watch.quaternion.setFromRotationMatrix(basis.makeBasis(watchX,watchY,watchZ))
+   rel.set(pose.position.x,pose.position.y,pose.position.z).sub(watch.position).normalize()
+   // Only a watch-facing hand (palm down or inward), never the palm-up system pose.
+   watch.visible=rel.dot(l.dorsal)>.22 && l.dorsal.y>-.35
+  }
+  const rightReady=r.group.visible&&r.joints[4].distanceTo(r.joints[9])>.042&&r.joints[4].distanceTo(r.joints[14])>.037
+  let near=false
+  if(watch.visible&&rightReady){
+   localTip.copy(r.joints[9]).sub(watch.position).applyQuaternion(inv.copy(watch.quaternion).invert())
+   near=Math.abs(localTip.x)<.035&&Math.abs(localTip.y)<.024&&Math.abs(localTip.z)<.025
+  }
+  if(near){
+   if(watchSince===null)watchSince=time
+   if(!watchLocked&&time-watchSince>=280){watchLocked=true;menuOpen?closeMenu():openMenu(pose)}
+  }else{watchSince=null;watchLocked=false}
+  if(!menuOpen)return near
+  let hovered=null;marker.visible=false
+  if(rightReady){
+   localTip.copy(r.joints[9]).sub(menu.position).applyQuaternion(inv.copy(menu.quaternion).invert())
+   let px=(localTip.x/.59+.5)*1024,py=(.5-localTip.y/.4425)*768
+   if(px>=0&&px<=1024&&py>=0&&py<=768&&Math.abs(localTip.z)<.12){
+    marker.visible=true;marker.position.copy(r.joints[9])
+    if(Math.abs(localTip.z)<.028)hovered=buttons.find(b=>px>=b.x&&px<=b.x+b.w&&py>=b.y&&py<=b.y+b.h)||null
+   }
+  }
+  if(!hovered){contact=null;contactLocked=false}
+  else if(contact?.id!==hovered.id){contact=hovered;contactAt=time}
+  else if(!contactLocked&&time-contactAt>=150){contactLocked=true;hovered.action()}
+  if(menuOpen)drawMenu()
+  return true
  }
  const guideCanvas=document.createElement('canvas');guideCanvas.width=1024;guideCanvas.height=400
  const g=guideCanvas.getContext('2d')
@@ -803,7 +931,7 @@ const handControls=(()=>{
  g.fillText('Left: pinch thumb + index, move hand to walk',42,132)
  g.fillText('Right: pinch thumb + index, slide sideways to turn',42,192)
  g.fillText('Right: pinch thumb + middle for flashlight',42,252)
- g.font='27px system-ui';g.fillStyle='#e8cf95';g.fillText('Release your pinch to stop. Keep hands in view.',42,333)
+ g.font='27px system-ui';g.fillStyle='#e8cf95';g.fillText('Touch MENU on left wrist with right index finger.',42,330)
  const guideMap=new T.CanvasTexture(guideCanvas);guideMap.colorSpace=T.SRGBColorSpace
  const guide=new T.Mesh(new T.PlaneGeometry(.81,.316),new T.MeshBasicMaterial({map:guideMap,transparent:true,opacity:.93,depthTest:false}))
  guide.renderOrder=10;guide.visible=false;rig.add(guide)
@@ -812,10 +940,10 @@ const handControls=(()=>{
  const clamp=v=>Math.max(-1,Math.min(1,v))
  const dead=(v,zone,range)=>Math.abs(v)<=zone?0:clamp((Math.abs(v)-zone)/(range-zone))*Math.sign(v)
  function drop(s){s.group.visible=false;s.ring.visible=false;s.pinch=s.middle=s.armed=false}
- function clear(){Object.values(states).forEach(drop);guide.visible=false;firstSeen=null}
+ function clear(){Object.values(states).forEach(drop);guide.visible=watch.visible=false;closeMenu();watchSince=null;watchLocked=false;firstSeen=null}
  function poll(frame,ref,sources,time){
   let x=0,z=0,r=0,flashlight=false
-  const viewer=frame&&ref&&frame.getViewerPose(ref)
+  const viewer=frame&&ref&&frame.session?.visibilityState!=='visible-blurred'&&frame.session?.visibilityState!=='hidden'&&frame.getViewerPose(ref)
   if(!viewer||typeof frame.getJointPose!=='function'){clear();return {x,z,r,flashlight,viewer:null}}
   const pose=viewer.transform
   orientation.set(pose.orientation.x,pose.orientation.y,pose.orientation.z,pose.orientation.w)
@@ -833,16 +961,15 @@ const handControls=(()=>{
     const v=p.transform.position
     if(!Number.isFinite(v.x+v.y+v.z)){valid=false;break}
     s.joints[j].set(v.x,v.y,v.z)
-    temp.position.copy(s.joints[j]);temp.scale.setScalar(ends.includes(j)?1.2:.83);temp.updateMatrix();s.dots.setMatrixAt(j,temp.matrix)
+    s.radii[j]=T.MathUtils.clamp((p.radius|| (ends.includes(j)?.009:.012))*1.12,.0075,.016)
    }
    if(!valid){drop(s);continue}
-   found=true;s.group.visible=true;s.dots.instanceMatrix.needsUpdate=true
-   for(let i=0;i<edges.length;i++){
-    s.joints[edges[i][0]].toArray(s.positions,i*6);s.joints[edges[i][1]].toArray(s.positions,i*6+3)
-   }
-   s.lines.geometry.attributes.position.needsUpdate=true
+   found=true;s.group.visible=true;model(s,name)
    const thumb=s.joints[4],index=s.joints[9],middle=s.joints[14]
    const indexGap=thumb.distanceTo(index),middleGap=thumb.distanceTo(middle)
+   // When the palm is facing the viewer, leave pinch gestures to Quest.
+   rel.set(pose.position.x,pose.position.y,pose.position.z).sub(s.joints[0]).normalize()
+   if(rel.dot(s.dorsal)<-.66){s.pinch=s.middle=s.armed=false;s.ring.visible=false;continue}
    // Require an open hand after tracking loss or controller-to-hand switching.
    if(!s.armed&&indexGap>.04&&middleGap>.04)s.armed=true
    const pinch=s.armed && indexGap<(s.pinch?.038:.024) && (s.pinch||indexGap<middleGap)
@@ -867,14 +994,16 @@ const handControls=(()=>{
     }else r=dead(delta.dot(s.right),.025,.105)
    }
   }
+  const blocked=checkMenu(pose,time)
+  if(blocked){x=z=r=0;flashlight=false;suppress()}
   if(found&&firstSeen===null)firstSeen=time
-  guide.visible=found&&time-firstSeen<13500
+  guide.visible=found&&!menuOpen&&time-firstSeen<13500
   if(guide.visible){
    guide.position.set(0,-.23,-1.18).applyQuaternion(orientation).add(new V(pose.position.x,pose.position.y,pose.position.z))
    guide.quaternion.copy(orientation)
   }
   worldHead.set(pose.position.x,pose.position.y,pose.position.z)
-  return {x,z,r,flashlight,viewer:worldHead,forward:viewerForward}
+  return {x,z,r,flashlight,viewer:worldHead,forward:viewerForward,menuOpen:menuOpen||blocked}
  }
  return {poll,clear}
 })()
@@ -887,6 +1016,7 @@ renderer.setAnimationLoop((time,frame)=>{
  let {x,z,r,t,A,B,vol}=inputs(navigator.getGamepads?.()||[],sources)
  const hand=vr?handControls.poll(frame,renderer.xr.getReferenceSpace(),sources,time):null
  if(hand){x+=hand.x;z+=hand.z;r+=hand.r;if(hand.flashlight)flash()}
+ if(hand?.menuOpen){x=z=r=t=vol=0;A=B=false;latch=false}
  r=T.MathUtils.clamp(r,-1,1)
 
  adjustMusic(Math.sign(vol),time)
@@ -895,6 +1025,7 @@ renderer.setAnimationLoop((time,frame)=>{
  if(B&&!wasB){let g=U.gain.value;U.gain.value=g<1.24?1.25:g<1.5?1.55:1;$('light').value=U.gain.value}
  wasA=A;wasB=B
  x+=sx+~~keys.KeyD-~~keys.KeyA;z+=sy+~~keys.KeyS-~~keys.KeyW;r+=~~keys.ArrowRight-~~keys.ArrowLeft;t+=~~keys.ArrowDown-~~keys.ArrowUp
+ if(hand?.menuOpen){x=z=r=t=0}
  if(x||z||r||t)hide()
  if(vr){
  if(hand?.viewer){rig.updateWorldMatrix(true,false);head.copy(hand.viewer).applyMatrix4(rig.matrixWorld)}else cam.getWorldPosition(head)
