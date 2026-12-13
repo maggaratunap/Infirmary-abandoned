@@ -766,7 +766,7 @@ function adjustMusic(direction,time){
 let keys={},sx=0,sy=0,look,joy,last=0,latch=false,wasA=false,wasB=false
 const stick=$('stick'),panelUI=$('panel'),tips=$('tips')
 const help=document.createElement('p')
-help.textContent='Quest hands · Left thumb + index pinch and move your hand to walk. Right thumb + index pinch and slide sideways to turn. Right thumb + middle pinch toggles the flashlight. Release to stop. Touch the MENU button on your left wrist with your right index to adjust VR settings. Enable hand tracking on your headset.'
+help.textContent='Quest hands · Left thumb + index pinch and move your hand to walk. Right thumb + index pinch and slide sideways to turn. Right thumb + middle pinch toggles the flashlight. Release to stop. Raise the back of your left hand and hold your right index finger near the floating MENU button until it lights up. Enable hand tracking on your headset.'
 panelUI.insertBefore(help,$('home'))
 function hide(){tips.style.opacity=0}
 function flash(){U.power.value=1-U.power.value;$('torch').classList.toggle('on',!!U.power.value)}
@@ -873,14 +873,25 @@ const handControls=(()=>{
   ring.visible=false;ring.renderOrder=9;group.add(ring)
   states[name]={group,fingers,segments,palm,cuff,ring,joints:jointNames.map(()=>new V()),radii:new Float32Array(25),dorsal:new V(),longitudinal:new V(),anchor:new V(),center:new V(),right:new V(),forward:new V(),pinch:false,middle:false,armed:false}
  }
- // The app menu uses a physical wrist button. No palm-up pinch or system gesture.
+ // A floating wrist button can be activated before the hands overlap and obscure tracking.
  const watchCanvas=document.createElement('canvas');watchCanvas.width=256;watchCanvas.height=128
  const wc=watchCanvas.getContext('2d')
- wc.fillStyle='#14261e';wc.fillRect(0,0,256,128);wc.strokeStyle='#ead5a3';wc.lineWidth=8;wc.strokeRect(5,5,246,118)
- wc.textAlign='center';wc.fillStyle='#f6e6be';wc.font='bold 35px system-ui';wc.fillText('MENU',128,60);wc.font='22px system-ui';wc.fillText('Touch here',128,94)
  const watchMap=new T.CanvasTexture(watchCanvas);watchMap.colorSpace=T.SRGBColorSpace
- const watch=new T.Mesh(new T.PlaneGeometry(.064,.032),new T.MeshBasicMaterial({map:watchMap,side:T.DoubleSide}))
+ const watch=new T.Mesh(new T.PlaneGeometry(.108,.054),new T.MeshBasicMaterial({map:watchMap,side:T.DoubleSide}))
  watch.visible=false;rig.add(watch)
+ let watchProgress=-1
+ function paintWatch(progress,opened){
+  const step=Math.round(progress*12)
+  const signature=step+(opened?20:0)
+  if(watchProgress===signature)return
+  watchProgress=signature
+  wc.fillStyle=progress?'#42604c':'#14261e';wc.fillRect(0,0,256,128)
+  wc.strokeStyle=progress?'#f6e6be':'#ead5a3';wc.lineWidth=8;wc.strokeRect(5,5,246,118)
+  wc.textAlign='center';wc.fillStyle='#f6e6be';wc.font='bold 43px system-ui';wc.fillText(opened?'CLOSE':'MENU',128,57)
+  wc.font='22px system-ui';wc.fillText('Hold finger near',128,91)
+  wc.fillRect(12,108,232*step/12,8);watchMap.needsUpdate=true
+ }
+ paintWatch(0,false)
  const menuCanvas=document.createElement('canvas');menuCanvas.width=1024;menuCanvas.height=768
  const mc=menuCanvas.getContext('2d'),menuMap=new T.CanvasTexture(menuCanvas);menuMap.colorSpace=T.SRGBColorSpace
  const menu=new T.Mesh(new T.PlaneGeometry(.59,.4425),new T.MeshBasicMaterial({map:menuMap,side:T.DoubleSide}))
@@ -944,24 +955,31 @@ const handControls=(()=>{
   const l=states.left,r=states.right
   watch.visible=l.group.visible
   if(watch.visible){
-   watch.position.copy(l.joints[0]).addScaledVector(l.longitudinal,.025).addScaledVector(l.dorsal,.024)
-   watchY.copy(l.longitudinal);watchZ.copy(l.dorsal)
-   watchX.crossVectors(watchY,watchZ).normalize()
-   watch.quaternion.setFromRotationMatrix(basis.makeBasis(watchX,watchY,watchZ))
+   watch.position.copy(l.joints[0]).addScaledVector(l.longitudinal,.008).addScaledVector(l.dorsal,.062)
    rel.set(pose.position.x,pose.position.y,pose.position.z).sub(watch.position).normalize()
-   // Only a watch-facing hand (palm down or inward), never the palm-up system pose.
-   watch.visible=rel.dot(l.dorsal)>.22 && l.dorsal.y>-.35
+   // Permit a gently angled wrist, while leaving palm-up/system gestures alone.
+   watch.visible=rel.dot(l.dorsal)>-.10 && l.dorsal.y>-.48
+   watchZ.copy(l.dorsal).lerp(rel,.42).normalize()
+   watchX.crossVectors(l.longitudinal,watchZ).normalize()
+   watchY.crossVectors(watchZ,watchX).normalize()
+   watch.quaternion.setFromRotationMatrix(basis.makeBasis(watchX,watchY,watchZ))
   }
-  const rightReady=r.group.visible&&r.joints[4].distanceTo(r.joints[9])>.042&&r.joints[4].distanceTo(r.joints[14])>.037
+  const rightReady=r.group.visible&&r.joints[4].distanceTo(r.joints[9])>.030&&r.joints[4].distanceTo(r.joints[14])>.028
   let near=false
   if(watch.visible&&rightReady){
    localTip.copy(r.joints[9]).sub(watch.position).applyQuaternion(inv.copy(watch.quaternion).invert())
-   near=Math.abs(localTip.x)<.035&&Math.abs(localTip.y)<.024&&Math.abs(localTip.z)<.025
+   near=Math.abs(localTip.x)<.068&&Math.abs(localTip.y)<.043&&localTip.z>-.035&&localTip.z<.062
   }
   if(near){
    if(watchSince===null)watchSince=time
-   if(!watchLocked&&time-watchSince>=280){watchLocked=true;menuOpen?closeMenu():openMenu(pose)}
-  }else{watchSince=null;watchLocked=false}
+   if(!watchLocked&&time-watchSince>=180){watchLocked=true;menuOpen?closeMenu():openMenu(pose)}
+   paintWatch(watchLocked?1:Math.min(1,(time-watchSince)/180),menuOpen)
+  }else{
+   watchSince=null
+   // A brief tracking dropout during hand overlap must not re-arm the toggle.
+   if(watchLocked&&l.group.visible&&r.group.visible&&r.joints[9].distanceTo(watch.position)>.115)watchLocked=false
+   paintWatch(0,menuOpen)
+  }
   if(!menuOpen)return near
   let hovered=null;marker.visible=false
   if(rightReady){
@@ -969,12 +987,12 @@ const handControls=(()=>{
    let px=(localTip.x/.59+.5)*1024,py=(.5-localTip.y/.4425)*768
    if(px>=0&&px<=1024&&py>=0&&py<=768&&Math.abs(localTip.z)<.12){
     marker.visible=true;marker.position.copy(r.joints[9])
-    if(Math.abs(localTip.z)<.028)hovered=buttons.find(b=>px>=b.x&&px<=b.x+b.w&&py>=b.y&&py<=b.y+b.h)||null
+    if(localTip.z>-.035&&localTip.z<.048)hovered=buttons.find(b=>px>=b.x-6&&px<=b.x+b.w+6&&py>=b.y-6&&py<=b.y+b.h+6)||null
    }
   }
   if(!hovered){contact=null;contactLocked=false}
   else if(contact?.id!==hovered.id){contact=hovered;contactAt=time}
-  else if(!contactLocked&&time-contactAt>=150){contactLocked=true;hovered.action()}
+  else if(!contactLocked&&time-contactAt>=125){contactLocked=true;hovered.action()}
   if(menuOpen)drawMenu()
   return true
  }
@@ -987,7 +1005,7 @@ const handControls=(()=>{
  g.fillText('Left: pinch thumb + index, move hand to walk',42,132)
  g.fillText('Right: pinch thumb + index, slide sideways to turn',42,192)
  g.fillText('Right: pinch thumb + middle for flashlight',42,252)
- g.font='27px system-ui';g.fillStyle='#e8cf95';g.fillText('Touch MENU on left wrist with right index finger.',42,330)
+ g.font='27px system-ui';g.fillStyle='#e8cf95';g.fillText('Hold right index near MENU above your left wrist.',42,330)
  const guideMap=new T.CanvasTexture(guideCanvas);guideMap.colorSpace=T.SRGBColorSpace
  const guide=new T.Mesh(new T.PlaneGeometry(.81,.316),new T.MeshBasicMaterial({map:guideMap,transparent:true,opacity:.93,depthTest:false}))
  guide.renderOrder=10;guide.visible=false;rig.add(guide)
