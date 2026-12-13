@@ -105,15 +105,15 @@ export function software(domElement){
  const shadow=tex[9][4*(Math.floor((sunZ/22+.5)*512)+512*Math.floor((1-H/4.4)*512))]
  if(shadow<bias)sun*=.08
  }
- let light=z> -10.5?.275+.53*Math.exp(-.43*(x+5))+sun*.62:z< -19?.28+(-z-19)*.084:.25
+ let light=z> -10.5?.275+.53*Math.exp(-.43*(x+5))+sun*.62:z< -19?.21+.44*Math.exp(-.44*(26+z)):.25
  light+=ny*.095
- if(z< -19&&y<.1&&z< -21.6&&z> -25.1&&Math.abs((x+.38*(26+z))*2-Math.round((x+.38*(26+z))*2))>.08&&Math.abs(((26+z)*.84-.72)/.55-Math.round(((26+z)*.84-.72)/.55))>.08)light+=.29
+
  if(y<.15&&tex[8])light*=tex[8][4*(Math.floor((x+6)*512/12)+512*Math.floor((z+28)*512/40))]/255
  let glow=0
  if(bakedPixels){
   const ix=Math.max(0,Math.min(39,Math.floor((x+5)*4))),iy=Math.max(0,Math.min(19,Math.floor((y+.07)*4))),iz=Math.max(0,Math.min(147,Math.floor((z+26.25)*4)))
   const off=4*(ix+40*(iy%5)+200*(iz+148*Math.floor(iy/5)))
-  light+=(solar.x*bakedPixels[off]+solar.z*bakedPixels[off+2])/255*.63-(1-solar.y)*sun*.62*(z> -10.5?1:0)
+  light+=(solar.x*bakedPixels[off]+solar.z*bakedPixels[off+2]+(z< -19?solar.y*bakedPixels[off+1]:0))/255*.63-(1-solar.y)*sun*.62*(z> -10.5?1:0)
   glow=bakedPixels[off+200*592*4]/255*u.lamps.value
  }
  const torch=u.power.value?1.1*Math.max(0,1-13*((X/w-.5)**2+(Y/h-.5)**2))/(1+d*d*.05):0
@@ -130,7 +130,7 @@ export function software(domElement){
  }
  if(k===13)value= (tex[k]?tex[k][idx+j]:160)*(.1*sky[j]+light*sky[j]+torch+glow*[1.22,.77,.40][j])
  if(k>4&&k<13)value*=sky[j]+.55*glow
- out[o*4+j]=(value+((j==0?76:j==1?103:92)*sky[j]-value)*Math.min(.56,d*.023))*u.gain.value
+ out[o*4+j]=(value+((j==0?76:j==1?103:92)*sky[j]-value)*Math.min(.56,d*(z< -19?.04:.023)))*u.gain.value
  }
  }
  }

@@ -158,13 +158,10 @@ float contact=texture2D(ao,(p.xz+vec2(6.,28.))/vec2(12.,40.)).r;
 float edge=smoothstep(0.,.6,p.y)*smoothstep(0.,.65,4.6-p.y);
 vec3 illumination=vec3(.15,.22,.255)+.067*N.y;
 illumination+=room*(vec3(.125,.122,.035)+vec3(.63,.72,.42)*exp(-.43*x)+vec3(1.58,1.55,.86)*sun*max(dot(N,L),0.));
-illumination+=vec3(.74,.75,.56)*(1.-smoothstep(-26.,-20.,p.z));
+float ward=1.-smoothstep(-20.,-19.,p.z);
+illumination+=ward*(vec3(.13,.18,.145)+vec3(.53,.66,.37)*exp(-.44*(26.+p.z))+vec3(1.05,1.12,.72)*sun*max(.18,dot(N,normalize(vec3(.15,.62,-1.)))));
 illumination*=mix(.68,1.,edge);
 if(p.y<.15)illumination*=contact*(.52+.48*smoothstep(0.,.6,5.-abs(p.x)));
-if(p.z< -19.&&p.y<.14){
- float w=p.x+.38*(26.+p.z);
- illumination+=vec3(.55,.53,.29)*grid(w,.5)*grid((26.+p.z)*.84-.72,.55)*smoothstep(-25.3,-24.94,p.z)*(1.-smoothstep(-22.,-21.55,p.z))*contact;
-}
 vec2 b=bounce(p+normalize(n)*.098);
 if(ready>.5){
  float cavity=smoothstep(.06,.86,b.r);
@@ -214,17 +211,20 @@ if(k>13.5){
  float shade=c.r*smoothstep(.32,.68,paint.g);
  col=paint*(.10*skyTint+illumination+shade*lamps*vec3(.92,.75,.51));
 }
-float fog=1.-exp(-(.021+.044*exp(-max(p.y,0.)*2.4))*dist);
+float fog=1.-exp(-(.021+.044*exp(-max(p.y,0.)*2.4)+ward*.021)*dist);
 
-col=mix(col,mix(vec3(.13,.23,.26),vec3(.32,.41,.345),room)*skyTint,fog);
-if(quality>1.5&&room>.1&&mirrorPass>-.5){
- int steps=quality>2.5?22:7;
+vec3 fogTint=mix(vec3(.13,.23,.26),vec3(.32,.41,.345),room)*skyTint;
+fogTint+=ward*vec3(.045,.026,.012)*lamps;
+col=mix(col,fogTint,fog);
+if(quality>1.5&&(room>.1||ward>.5)&&mirrorPass>-.5){
+ int steps=ward>.5?(quality>2.5?6:3):(quality>2.5?22:7);
  float haze=0.;
  float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
  for(int i=0;i<22;i++){if(i>=steps)break;
  vec3 P=cameraPosition-V*min(dist,12.)*(float(i)+jitter)/float(steps);
- haze+=visibleSun(P)*exp(-.32*(P.x+5.));}
- col+=skyTint*solar.y*vec3(.94,1.,.56)*min(dist,12.)*haze*.069/float(steps);
+ if(room>.1)haze+=visibleSun(P)*exp(-.32*(P.x+5.));
+ else if(P.z< -19.)haze+=dot(bakedLight(P).rgb,solar)*exp(-.37*(26.+P.z));}
+ col+=skyTint*(room>.1?solar.y:.48)*vec3(.94,1.,.56)*min(dist,12.)*haze*.069/float(steps);
 }
 col=mix(col,vec3(dot(col,vec3(.25,.65,.1))),.095);
 // Cool shadow lift and a gentle shoulder for the bright exterior.
@@ -386,8 +386,15 @@ for(let s of [-1,1]){
 box(2.62+s*w/2,.022,z,.029,.004,d,0xc19961,0);box(2.62,.022,z+s*d/2,w,.004,.029,0xc19961,0)}}
 let x=4.02,q=z+1.69
 prop('lamp',x,0,q,.68,1.85,.68);glow(x-.23,1.56,q,2,0xffb347,.58)
-for(let i of [-1,1])box(4.92,2.36,z, .13,1.82+(i*.13),2.46+i*.13,i>0?dark:gold,3)
-emit(new T.PlaneGeometry(2.21,1.55).rotateY(-pi/2).translate(4.84,2.36,z),0x8b805e,6)
+// Recessed picture and four non-overlapping rails with a separate inner lip.
+box(4.956,2.36,z,.035,1.78,2.48,dark,1)
+for(const sign of [-1,1]){
+ box(4.897,2.36+sign*.837,z,.126,.116,2.48,dark,1)
+ box(4.897,2.36,z+sign*1.177,.126,1.558,.126,dark,1)
+ box(4.817,2.36+sign*.790,z,.027,.024,2.25,gold,3)
+ box(4.817,2.36,z+sign*1.116,.027,1.556,.022,gold,3)
+}
+emit(new T.PlaneGeometry(2.21,1.55).rotateY(-pi/2).translate(4.925,2.36,z),0x8b805e,6)
 plant(-4.06,z-1.38,1.51);seat(-3.67,z+.57,1.02,1.84,0x806a44)
 glow(-4.32,2.56,z,5,0xeaffaa,.29)
 }
@@ -407,6 +414,11 @@ prop('bed',x,0,z,1.12,1.10,2.18)
  prop('trolley',x+1.14,0,z+.68,.66,.86,.48);block(x+1.14,z+.68,.66,.48)
 }
 table(0,-24.84,1.56,.75);seat(.25,-23.7,1,2.9,0x666443);plant(3,-25,1.66);plant(-3,-25,1.22)
+// Matching brass floor lamps beside the bed and along the east wall.
+for(const [x,z] of [[-3.32,-23.73],[3.22,-20.40]]){
+ prop('lamp',x,0,z,.58,1.65,.58);block(x,z,.56,.56)
+ glow(x,1.44,z,1.82,0xffba79,.48)
+}
 // Salvaged upright piano on the east wall
 block(3.41,-22.55,.97,2.05)
 box(3.59,.75,-22.55,.53,1.5,1.96,dark)
@@ -584,7 +596,11 @@ const geo=new T.BufferGeometry()
 for(let [name,array] of Object.entries(data))geo.setAttribute(name,new T.Float32BufferAttribute(array,name=='uv'?2:name=='kind'||name=='breeze'?1:3))
 data=null;scene.add(new T.Mesh(geo,material))
 const motes=new T.BufferGeometry(),dust=[]
-for(let i=0;i<1600;i++)dust.push(rand()*9-4.5,rand()*4,rand()*20-10)
+for(let i=0;i<1600;i++){
+ const a=rand(),b=rand(),c=rand()
+ if(i%4===0)dust.push(a*7-3.5,b*3.3,-25.6+c*6.2)
+ else dust.push(a*9-4.5,b*4,c*20-10)
+}
 motes.setAttribute('position',new T.Float32BufferAttribute(dust,3))
 const specks=new T.Points(motes,new T.PointsMaterial({size:.027,color:0xffefbb,transparent:true,opacity:.76,map:glowMap,depthWrite:false}));scene.add(specks)
 // One reduced-resolution mirrored view for wet tiles on higher desktop presets.
@@ -766,7 +782,7 @@ function adjustMusic(direction,time){
 let keys={},sx=0,sy=0,look,joy,last=0,latch=false,wasA=false,wasB=false
 const stick=$('stick'),panelUI=$('panel'),tips=$('tips')
 const help=document.createElement('p')
-help.textContent='Quest hands · Left thumb + index pinch and move your hand to walk. Right thumb + index pinch and slide sideways to turn. Right thumb + middle pinch toggles the flashlight. Release to stop. Raise the back of your left hand and hold your right index finger near the floating MENU button until it lights up. Enable hand tracking on your headset.'
+help.textContent='Quest hands · Left thumb + index pinch and move your hand to walk. Right thumb + index pinch and slide sideways to turn. Right thumb + middle pinch toggles the flashlight. Release to stop. Raise the back of your left hand and hold your right index finger near MENU. Raise your right wrist and slide your left index around the clock dial to change the time of day. Enable hand tracking on your headset.'
 panelUI.insertBefore(help,$('home'))
 function hide(){tips.style.opacity=0}
 function flash(){U.power.value=1-U.power.value;$('torch').classList.toggle('on',!!U.power.value)}
@@ -892,6 +908,62 @@ const handControls=(()=>{
   wc.fillRect(12,108,232*step/12,8);watchMap.needsUpdate=true
  }
  paintWatch(0,false)
+ const dialCanvas=document.createElement('canvas');dialCanvas.width=dialCanvas.height=384
+ const dc=dialCanvas.getContext('2d'),dialMap=new T.CanvasTexture(dialCanvas);dialMap.colorSpace=T.SRGBColorSpace
+ const dial=new T.Mesh(new T.PlaneGeometry(.137,.137),new T.MeshBasicMaterial({map:dialMap,transparent:true,side:T.DoubleSide,depthWrite:false}))
+ dial.visible=false;rig.add(dial)
+ let dialSignature='',dialSince=null,dialEngaged=false
+ function drawDial(hovered){
+  const h=+tod.value,signature=h+'|'+hovered+'|'+dialEngaged
+  if(signature===dialSignature)return
+  dialSignature=signature
+  dc.clearRect(0,0,384,384);dc.fillStyle='#14261e';dc.beginPath();dc.arc(192,192,185,0,2*pi);dc.fill()
+  dc.lineWidth=hovered?8:4;dc.strokeStyle=hovered?'#ffdb86':'#94ad93';dc.stroke()
+  for(let i=0;i<24;i++){
+   const a=i*pi/12,outer=170,inner=i%6===0?146:158
+   dc.strokeStyle=i%6===0?'#f4e2bc':'#91a894';dc.lineWidth=i%6===0?5:2
+   dc.beginPath();dc.moveTo(192+Math.sin(a)*inner,192-Math.cos(a)*inner);dc.lineTo(192+Math.sin(a)*outer,192-Math.cos(a)*outer);dc.stroke()
+  }
+  dc.textAlign='center';dc.font='bold 25px system-ui';dc.fillStyle='#e5d8b4'
+  dc.fillText('00',192,48);dc.fillText('06',332,200);dc.fillText('12',192,350);dc.fillText('18',52,200)
+  const angle=h*pi/12
+  dc.strokeStyle='#ffd477';dc.lineWidth=6;dc.beginPath()
+  dc.moveTo(192+Math.sin(angle)*109,192-Math.cos(angle)*109);dc.lineTo(192+Math.sin(angle)*176,192-Math.cos(angle)*176);dc.stroke()
+  dc.font='23px system-ui';dc.fillStyle='#adbea8';dc.fillText('TIME OF DAY',192,168)
+  dc.font='bold 48px system-ui';dc.fillStyle='#fff0d2';dc.fillText($('hourLabel').textContent,192,219)
+  dc.font='20px system-ui';dc.fillText('Slide outer ring',192,249)
+  dialMap.needsUpdate=true
+ }
+ function checkDial(pose,time){
+  const l=states.left,r=states.right
+  dial.visible=r.group.visible&&!menuOpen
+  if(dial.visible){
+   dial.position.copy(r.joints[0]).addScaledVector(r.longitudinal,.008).addScaledVector(r.dorsal,.075)
+   rel.set(pose.position.x,pose.position.y,pose.position.z).sub(dial.position).normalize()
+   dial.visible=rel.dot(r.dorsal)>-.10&&r.dorsal.y>-.48
+   watchZ.copy(r.dorsal).lerp(rel,.42).normalize()
+   watchX.crossVectors(r.longitudinal,watchZ).normalize();watchY.crossVectors(watchZ,watchX).normalize()
+   dial.quaternion.setFromRotationMatrix(basis.makeBasis(watchX,watchY,watchZ))
+  }
+  let near=false,ring=false
+  if(dial.visible&&l.group.visible&&l.joints[4].distanceTo(l.joints[9])>.030){
+   localTip.copy(l.joints[9]).sub(dial.position).applyQuaternion(inv.copy(dial.quaternion).invert())
+   const radius=Math.hypot(localTip.x,localTip.y)
+   near=radius<.088&&localTip.z>-.035&&localTip.z<.065
+   ring=near&&radius>.036
+  }
+  if(ring){
+   if(dialSince===null)dialSince=time
+   if(time-dialSince>=160||dialEngaged){
+    dialEngaged=true
+    const angle=(Math.atan2(localTip.x,localTip.y)+2*pi)%(2*pi)
+    const h=(Math.round(angle*48/(2*pi))%48)/2
+    if(+tod.value!==h){tod.value=h;tod.oninput()}
+   }
+  }else{dialSince=null;dialEngaged=false}
+  if(dial.visible)drawDial(near)
+  return near
+ }
  const menuCanvas=document.createElement('canvas');menuCanvas.width=1024;menuCanvas.height=768
  const mc=menuCanvas.getContext('2d'),menuMap=new T.CanvasTexture(menuCanvas);menuMap.colorSpace=T.SRGBColorSpace
  const menu=new T.Mesh(new T.PlaneGeometry(.59,.4425),new T.MeshBasicMaterial({map:menuMap,side:T.DoubleSide}))
@@ -1005,7 +1077,8 @@ const handControls=(()=>{
  g.fillText('Left: pinch thumb + index, move hand to walk',42,132)
  g.fillText('Right: pinch thumb + index, slide sideways to turn',42,192)
  g.fillText('Right: pinch thumb + middle for flashlight',42,252)
- g.font='27px system-ui';g.fillStyle='#e8cf95';g.fillText('Hold right index near MENU above your left wrist.',42,330)
+ g.font='27px system-ui';g.fillStyle='#e8cf95';g.fillText('Left wrist: MENU  |  Right wrist: time dial',42,330)
+ g.font='23px system-ui';g.fillText('Use opposite index finger to hover or slide.',42,370)
  const guideMap=new T.CanvasTexture(guideCanvas);guideMap.colorSpace=T.SRGBColorSpace
  const guide=new T.Mesh(new T.PlaneGeometry(.81,.316),new T.MeshBasicMaterial({map:guideMap,transparent:true,opacity:.93,depthTest:false}))
  guide.renderOrder=10;guide.visible=false;rig.add(guide)
@@ -1014,7 +1087,7 @@ const handControls=(()=>{
  const clamp=v=>Math.max(-1,Math.min(1,v))
  const dead=(v,zone,range)=>Math.abs(v)<=zone?0:clamp((Math.abs(v)-zone)/(range-zone))*Math.sign(v)
  function drop(s){s.group.visible=false;s.ring.visible=false;s.pinch=s.middle=s.armed=false}
- function clear(){Object.values(states).forEach(drop);guide.visible=watch.visible=false;closeMenu();watchSince=null;watchLocked=false;firstSeen=null}
+ function clear(){Object.values(states).forEach(drop);guide.visible=watch.visible=dial.visible=false;dialSince=null;dialEngaged=false;closeMenu();watchSince=null;watchLocked=false;firstSeen=null}
  function poll(frame,ref,sources,time){
   let x=0,z=0,r=0,flashlight=false
   const viewer=frame&&ref&&frame.session?.visibilityState!=='visible-blurred'&&frame.session?.visibilityState!=='hidden'&&frame.getViewerPose(ref)
@@ -1068,7 +1141,9 @@ const handControls=(()=>{
     }else r=dead(delta.dot(s.right),.025,.105)
    }
   }
-  const blocked=checkMenu(pose,time)
+  const dialBlocked=checkDial(pose,time)
+  const blocked=checkMenu(pose,time)||dialBlocked
+  if(menuOpen)dial.visible=false
   if(blocked){x=z=r=0;flashlight=false;suppress()}
   if(found&&firstSeen===null)firstSeen=time
   guide.visible=found&&!menuOpen&&time-firstSeen<13500
