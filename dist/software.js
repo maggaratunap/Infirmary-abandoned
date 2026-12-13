@@ -42,7 +42,7 @@ export function software(domElement){
   return animated
  }
  function render(scene,camera){
- let mesh=scene.children.find(o=>o.isMesh),u=mesh.material.uniforms,tex=[u.lime,u.oak,u.stone,null,null,u.grove,u.grove,u.grove,u.ao,u.depthMap,u.sprayMap,null,u.grove,u.propMap].map(t=>t&&pixels(t.value))
+ let mesh=scene.children.find(o=>o.isMesh),u=mesh.material.uniforms,tex=[u.lime,u.oak,u.stone,null,null,u.grove,u.grove,u.grove,u.ao,u.depthMap,u.sprayMap,null,u.grove,u.propMap,u.fixtureMap].map(t=>t&&pixels(t.value))
  const atlas=u.atlas.value.image
  if(!bakedPixels&&atlas?.naturalWidth){
   const cv=document.createElement('canvas');cv.width=atlas.width;cv.height=atlas.height
@@ -121,6 +121,13 @@ export function software(domElement){
  let value=col[i+j]*(k===7?(.85+.15*Math.cos(S/.42*18.85))*(140+100*light):tex[k]?tex[k][idx+j]*(k==6?.94:k>=5?1.27:k==0?1.6:1.95):255)
  if(k<4)value*=(light*sky[j]+torch)*(j==2?.82:j==1?1.06:.95)+glow*(j==0?1.4:j==1?.74:.25)
  if(k===4)value*=.19*sky[j]+u.lamps.value*[.92,.83,.67][j]
+ if(k===14){
+  const paint=tex[k]?tex[k][idx+j]:160
+  const green=tex[k]?tex[k][idx+1]/255:0
+  const edge=Math.min(1,Math.max(0,(green-.32)/.36))
+  const lit=col[i]*edge*edge*(3-2*edge)*u.lamps.value*[.92,.75,.51][j]
+  value=paint*(.10*sky[j]+light*sky[j]+torch+glow*[1.22,.77,.40][j]+lit)
+ }
  if(k===13)value= (tex[k]?tex[k][idx+j]:160)*(.1*sky[j]+light*sky[j]+torch+glow*[1.22,.77,.40][j])
  if(k>4&&k<13)value*=sky[j]+.55*glow
  out[o*4+j]=(value+((j==0?76:j==1?103:92)*sky[j]-value)*Math.min(.56,d*.023))*u.gain.value

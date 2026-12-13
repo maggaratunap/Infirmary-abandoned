@@ -30,7 +30,7 @@ function texField(){
 }
 const lightAtlas=new T.TextureLoader().load('./lighting.png')
 lightAtlas.flipY=false;lightAtlas.generateMipmaps=false;lightAtlas.minFilter=T.LinearFilter
-const U={curtainWind:{value:1},propMap:{value:tex("props/ward")},atlas:{value:lightAtlas},solar:{value:new V(0,1,0)},skyTint:{value:new V(1,1,1)},lamps:{value:.2},sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
+const U={fixtureMap:{value:tex("props/fixtures")},curtainWind:{value:1},propMap:{value:tex("props/ward")},atlas:{value:lightAtlas},solar:{value:new V(0,1,0)},skyTint:{value:new V(1,1,1)},lamps:{value:.2},sprayMap:{value:tex("spray","png")},field:{value:field},ready:{value:0},reflection:{value:null},mirrorPass:{value:0},projectMirror:{value:new T.Matrix4()},depthMap:{value:sunTex},plaster:{value:tex('plaster')},tile:{value:tex('tile')},timber:{value:tex('wood')},quality:{value:2},clock:{value:0},oak:{value:tex('oak')},lime:{value:tex('lime')},stone:{value:tex('floor')},grove:{value:tex('grove')},ao:{value:ao},beam:{value:new V()},power:{value:0},gain:{value:1}}
 const material=new T.ShaderMaterial({uniforms:U,side:T.DoubleSide,vertexShader:`
 attribute float breeze;uniform float clock,curtainWind;attribute vec3 tint;attribute float kind;
 varying vec3 p,n,c;varying vec2 st;varying float k;
@@ -61,7 +61,7 @@ if(breeze>20.){
 }
 c=tint;st=uv;k=kind;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}
 `,fragmentShader:`
-uniform sampler2D propMap,field,reflection;uniform float ready,mirrorPass;uniform mat4 projectMirror;
+uniform sampler2D fixtureMap,propMap,field,reflection;uniform float ready,mirrorPass;uniform mat4 projectMirror;
 vec2 sliceAt(vec2 xz,float layer){
  return textureLod(field,(vec2(mod(layer,8.),floor(layer/8.))+clamp(xz,vec2(.005,.0014),vec2(.995,.9986)))/vec2(8.,6.),0.).rg;
 }
@@ -208,7 +208,12 @@ if(k>6.5&&k<7.5){
  float fold=.85+.15*cos(st.x*18.84956);
  col=c*linen*fold*(skyTint*(vec3(.49,.49,.39)+.14*abs(dot(N,V)))+.52*illumination);
 }
-if(k>12.5)col=texture2D(propMap,st).rgb*(.10*skyTint+illumination);
+if(k>12.5&&k<13.5)col=texture2D(propMap,st).rgb*(.10*skyTint+illumination);
+if(k>13.5){
+ vec3 paint=texture2D(fixtureMap,st).rgb;
+ float shade=c.r*smoothstep(.32,.68,paint.g);
+ col=paint*(.10*skyTint+illumination+shade*lamps*vec3(.92,.75,.51));
+}
 float fog=1.-exp(-(.021+.044*exp(-max(p.y,0.)*2.4))*dist);
 
 col=mix(col,mix(vec3(.13,.23,.26),vec3(.32,.41,.345),room)*skyTint,fog);
@@ -230,13 +235,15 @@ gl_FragColor=vec4(col*(mirrorPass<-.5?1.:gain),1.);
 const moving=[]
 const props=await loadProps(),animatedProps=[]
 function prop(name,x,y,z,w,h,d,angle=0){
- const {vertices:v,indices}=props[name],cs=Math.cos(angle),sn=Math.sin(angle)
+ const {vertices:v,indices,kind}=props[name],cs=Math.cos(angle),sn=Math.sin(angle)
  const start=data.kind.length
  for(const index of indices){
   const j=index*9,px=v[j]*w/30000,pz=v[j+2]*d/30000
   data.position.push(x+cs*px+sn*pz,y+v[j+1]*h/30000,z-sn*px+cs*pz)
   data.normal.push((cs*v[j+3]+sn*v[j+5])/30000,v[j+4]/30000,(-sn*v[j+3]+cs*v[j+5])/30000)
-  data.uv.push(v[j+6]/30000,v[j+7]/30000);data.tint.push(1,1,1);data.kind.push(13)
+  const height=v[j+1]/30000
+  const shade=name==='pendant'?(height>.08&&height<.49):name==='lamp'?(height>.73&&height<.985):false
+  data.uv.push(v[j+6]/30000,v[j+7]/30000);data.tint.push(kind===13?1:Number(shade),1,1);data.kind.push(kind)
  }
  if(['fan','fern','curtain'].includes(name))animatedProps.push({name,start,indices,v,z})
 }
@@ -330,20 +337,11 @@ for(let z=-7.5;z<=7.5;z+=3){
 box(0,4.42,z,10,.36,.42,wall,0)
 for(let x of [-2.22,4.73]){
 block(x,z,.53,.53)
-box(x,2.17,z,.43,4.34,.43,wall,0)
-for(let [y,w,h] of [[.32,.55,.64],[.67,.6,.08],[.76,.5,.09],[3.62,.53,.14],[4,.76,.46]])box(x,y,z,w,h,w,y<1?dark:wall,y<1?1:0)
-for(let i of [-1,1])box(x+i*.49,3.97,z,1.42,.29,.36,wall,0,0,i*.78)
+prop('pillar',x,0,z,.86,4.51,.86)
 }
 if(z==-4.5||z==1.5||z==7.5){
  const X=.65,Z=z+.95
- rod([X,3.55,Z],[X,4.6,Z],.018,iron)
- for(let [y,r,b] of [[4.56,.19,.24],[3.51,.13,.05],[3.44,.37,.14],[3.39,.38,.38],[3.09,.31,.32],[3.015,.10,.3],[2.93,.045,.10]])
- rod([X,y-.036,Z],[X,y+.036,Z],r,0x806333,3,b,24)
- rod([X,3.09,Z],[X,3.4,Z],.297,0xffda90,4,.353,24)
- for(let a=0;a<12;a++){
- let c=Math.cos(a*pi/6),s=Math.sin(a*pi/6)
- rod([X+.306*c,3.09,Z+.306*s],[X+.362*c,3.41,Z+.362*s],.012,iron,3,.012,5)
- }
+ prop('pendant',X,2.92,Z,.82,1.68,.82)
  glow(X,3.17,Z,2.55,0xffc078,.42)
 }else{
 prop('fan',.65,3.52,z+.95,1.99,1.08,1.75)
@@ -387,8 +385,7 @@ for(let i=0;i<5;i++){let w=3.73-i*.12,d=4.87-i*.12
 for(let s of [-1,1]){
 box(2.62+s*w/2,.022,z,.029,.004,d,0xc19961,0);box(2.62,.022,z+s*d/2,w,.004,.029,0xc19961,0)}}
 let x=4.02,q=z+1.69
-rod([x,0,q],[x,1.63,q],.026,gold);rod([x,0,q],[x,.08,q],.24,dark,1,.16)
-rod([x,1.4,q],[x,1.85,q],.34,0xffce78,4,.18,24);glow(x-.23,1.56,q,2,0xffb347,.58)
+prop('lamp',x,0,q,.68,1.85,.68);glow(x-.23,1.56,q,2,0xffb347,.58)
 for(let i of [-1,1])box(4.92,2.36,z, .13,1.82+(i*.13),2.46+i*.13,i>0?dark:gold,3)
 emit(new T.PlaneGeometry(2.21,1.55).rotateY(-pi/2).translate(4.84,2.36,z),0x8b805e,6)
 plant(-4.06,z-1.38,1.51);seat(-3.67,z+.57,1.02,1.84,0x806a44)
@@ -500,23 +497,8 @@ for(let g=0;g<42;g++){
   emit(leaf,[0x7b982d,0x61762c,0x96a339,0x3a5926,0xa69c52][i%5],0)
  }
 }
-// Bronze trim and pleated shades.
-for(let z of [-6,0,6]){
- for(let y of [1.4,1.85])rod([4.02,y-.012,z+1.69],[4.02,y+.012,z+1.69],y<1.6?.348:.188,0x78512c,3,undefined,32)
- for(let j=0;j<24;j++){
- let t=j*pi/12
- rod([4.02+.341*Math.cos(t),1.4,z+1.69+.341*Math.sin(t)],[4.02+.181*Math.cos(t),1.85,z+1.69+.181*Math.sin(t)],.004,0xbc8b44,3,.004,3)
- }
-}
-for(let z of [-7.5,-4.5,-1.5,1.5,4.5,7.5]){
- for(let y of [.84,3.52])box(-2.22,y,z,.46,.027,.46,0x907442,3)
-}
-// A tall stopped clock above the arch.
-for(let [r,z,c] of [[.56,-10.33,dark],[.506,-10.26,gold],[.47,-10.2,0xcfc1a0]])
- rod([0,3.37,z],[0,3.37,z+.06],r,c,3,r,48)
-for(let i=0;i<12;i++){let a=i*pi/6;box(-.396*Math.sin(a),3.37+.396*Math.cos(a),-10.13,.033,.091,.03,iron,3,0,a)}
-for(let [a,l] of [[.92,.27],[-1.55,.38]])box(-l*.5*Math.sin(a),3.37+l*.5*Math.cos(a),-10.108,.036,l,.03,iron,3,0,a)
-ball(0,3.37,-10.08,.046,.046,.033,gold,3)
+// The clock face points toward the sun lounge.
+prop('clock',0,2.81,-10.24,1.12,1.12,.25)
 // A shared mesh with progressively longer draw ranges. All presets retain both gardens.
 const interiorCount=data.kind.length,ends=[],trees=[]
 function gardenPoint(ward,u,y,d){return ward?[u,y,-26-d]:[-5-d,y,u]}
