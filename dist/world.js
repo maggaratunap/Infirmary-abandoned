@@ -105,8 +105,8 @@ if(k>7.5&&k<12.5){
   color=mix(c,vec3(.81,.75,.55),path)*(.54+shade*.93)*texture2D(stone,p.xz*.07).rgb*1.99;
  }else if(k<10.5){
   vec4 leaf=texture2D(sprayMap,st);
-  if(leaf.a<.37)discard;
-  color=c*leaf.rgb*(.69+st.y*.69+shade*.34);
+  if(leaf.a<.42)discard;
+  color=c*leaf.rgb*(.80+fract(st.y*2.)*.26+shade*.29);
  }else if(k<11.5)color*=texture2D(lime,(abs(n.y)>.6?p.xz:vec2(p.x+p.z,p.y))*.72).rgb*1.9;
  else color=texture2D(grove,st).rgb;
  color*=mix(.64,1.13,sunPatch)*(.79+.21*smoothstep(-.42,.76,p.y));
@@ -514,33 +514,65 @@ prop('clock',0,2.81,-10.24,1.12,1.12,.25)
 // A shared mesh with progressively longer draw ranges. All presets retain both gardens.
 const interiorCount=data.kind.length,ends=[],trees=[]
 function gardenPoint(ward,u,y,d){return ward?[u,y,-26-d]:[-5-d,y,u]}
-function spray(ward,u,y,d,size,angle=rand()*pi,tilt=rand()*.8-.4){
+// Canopy cards share one alpha-cutout atlas. Each alternate tile is mirrored.
+function spray(ward,u,y,d,size,angle=rand()*pi,tilt=rand()*.8-.4,shrub=false){
  const pos=gardenPoint(ward,u,y,d)
  size=Math.min(size,Math.max(.28,(d-.19)*1.45))
- emit(new T.PlaneGeometry(size,size*.88).rotateX(tilt).rotateY(angle).translate(...pos),[0xe5ecb9,0xb9d2a0,0xfff1ad,0xd0e5ac][Math.floor(rand()*4)],10)
+ const geo=new T.PlaneGeometry(size,size*(shrub?.83:.86))
+ const uv=geo.attributes.uv, col=rand()<.5?0:1,row=shrub?0:1
+ for(let i=0;i<uv.count;i++)uv.setXY(i,(col+.015+.97*uv.getX(i))*.5,(row+.015+.97*uv.getY(i))*.5)
+ emit(geo.rotateZ(shrub?0:(rand()-.5)*.45).rotateX(tilt).rotateY(angle).translate(...pos),
+ [0xf4edcc,0xbac996,0xe1e5b7,0xcbd6aa][Math.floor(rand()*4)],10)
 }
 function tree(ward,u,d,h,r){
  const pt=(a,b,c)=>gardenPoint(ward,a,b,c),drift=rand()*.92-.46
- const root=pt(u,-.82,d),fork=pt(u+drift,h*.41,d+.22),top=pt(u+drift*.22,h,d-.25)
- rod(root,fork,r,0x655339,8,r*.68,6)
- rod(fork,top,r*.72,0x735f43,8,.042,5)
- for(let i of [-1,1]){
-  let side=u+i*(.7+rand()*1.27),end=pt(side,h*(.67+.095*Math.sin(u*3+i)),d+.2*i)
-  rod(fork,end,r*.4,0x655337,8,.028,4)
-  spray(ward,side,h*.75,d+.2*i,h*.54,(ward?0:pi/2)+rand()-.5)
+ const near=d<3.5,mid=d<7,segments=near?5:mid?4:3
+ const nodes=[]
+ for(let j=0;j<=segments;j++){
+  const t=j/segments
+  nodes.push(pt(u+drift*t+.18*Math.sin(t*pi*2),-.55+(h+.55)*t,d+.27*Math.sin(t*pi)))
+  if(j){
+   const radius=r*Math.pow(1-(j-1)/segments,1.12)
+   rod(nodes[j-1],nodes[j],radius,0x79705a,8,Math.max(.016,r*Math.pow(1-t,1.12)),near?7:5)
+  }
  }
- spray(ward,u,h*.94,d,h*.8,ward?0:pi/2)
- spray(ward,u,h*.95,d,h*.76,ward?pi/2:0)
+ if(near)for(let i=0;i<5;i++){
+  const a=i*2*pi/5+rand()*.4
+  rod(pt(u,-.41,d),pt(u+Math.cos(a)*r*2.6,-.42,d+Math.sin(a)*r*2.6),r*.35,0x786d50,8,.018,5)
+ }
+ const crown=near?6:mid?5:3
+ for(let i=0;i<crown;i++){
+  const a=i*2.399+rand()*.55,t=.39+i/crown*.43
+  const reach=h*(.19+.10*rand())*(1-t*.48)
+  const dx=Math.cos(a)*reach,dz=Math.sin(a)*reach
+  const y=h*(t+.16),x=u+dx,depth=Math.max(.45,d+dz)
+  const base=nodes[Math.min(segments-1,Math.floor(t*segments))]
+  const elbow=pt(u+dx*.54,h*t,Math.max(.45,d+dz*.55))
+  rod(base,elbow,r*.29,0x766b54,8,r*.17,5)
+  rod(elbow,pt(x,y,depth),r*.17,0x766b54,8,.014,4)
+  if(near)rod(elbow,pt(x+Math.cos(a+.75)*.32,y+.34,depth+.24),r*.11,0x776b56,8,.01,4)
+  const size=h*(near?.40:mid?.47:.56)
+  spray(ward,x,y+.27,depth,size,a+.7, -.18+rand()*.6)
+  if(near||mid)spray(ward,x+.15,y+.24,depth+.12,size*.82,a+2.1,.20+rand()*.50)
+ }
+ spray(ward,u+drift*.25,h*.92,d,h*.44,ward?0:pi/2,-.14)
+ if(mid)spray(ward,u+drift*.12,h*.90,d+.16,h*.39,ward?pi/2:0,.36)
  trees.push([ward,u,d,h])
+}
+function bush(ward,u,d,height){
+ // Two intersecting angled cards cost four triangles and keep a stable silhouette.
+ const a=(ward?0:pi/2)+(rand()-.5)*.85,y=-.43+height*.42
+ spray(ward,u,y,d,height*1.25,a,0,true)
+ spray(ward,u,y,d,height*1.13,a+pi/2,.12,true)
 }
 for(let ward of [false,true]){
  const span=ward?13:21
  for(let i=-span;i<=span;i+=3.25)tree(ward,i+rand(),9+rand()*6,5+rand()*6,.19+rand()*.31)
  for(let i=-span;i<=span;i+=4.8)tree(ward,i+rand()*2,3.8+rand()*2.3,4.7+rand()*4,.18+rand()*.17)
  for(let i of (ward?[-3.17,1.8,5.2]:[-10.5,-7.35,-2.1,1.45,5.32,9.98]))tree(ward,i,1.63+rand()*.91,4.1+rand()*2,.135+rand()*.13)
- for(let j=0;j<34;j++){
+ for(let j=0;j<24;j++){
   let u=(rand()-.5)*(ward?14:29),d=.96+rand()*2.35
-  spray(ward,u,.05+rand()*.49,d,.89+rand()*1.29,(ward?0:pi/2)+rand()-.5)
+  bush(ward,u,d,.66+rand()*.98)
  }
  // Mossy stone garden wall with intermittent capped piers
  for(let i=-4;i<=4;i++){
@@ -560,15 +592,15 @@ for(let i=0;i<12;i++){
 ends.push(data.kind.length)
 for(let level=1;level<=3;level++){
  for(let [ward,u,d,h] of trees){
-  for(let j=0;j<3;j++){
+  for(let j=0;j<(d<7?3:1);j++){
    let a=rand()*pi*2,dist=rand()*1.75
    spray(ward,u+Math.sin(a)*dist,h*(.57+rand()*.42),d+Math.cos(a)*dist*.57,h*(.16+rand()*.16))
   }
  }
  for(let ward of [false,true]){
-  for(let i=0;i<60;i++){
+  for(let i=0;i<34;i++){
    let u=(rand()-.5)*(ward?18:32),d=1+rand()*9
-   spray(ward,u,.12+rand()*.21,d,.85+rand()*1.14)
+   if(i%2===0)bush(ward,u,d,.65+rand()*.9);else spray(ward,u,.12+rand()*.21,d,.85+rand()*1.14,undefined,undefined,true)
    if(i%3==0){
     let p=gardenPoint(ward,u,-.33,d)
     emit(new T.DodecahedronGeometry(1).scale(.32+rand()*.43,.15+rand()*.4,.38).rotateY(rand()*pi).translate(...p),0x96947b,11)
@@ -591,7 +623,7 @@ for(const {name,start,indices,v,z} of animatedProps){
   data.breeze[start+i]=name==='fan'?(weight?40+z:0):(name==='fern'?weight:-weight)
  }
 }
-for(let i=interiorCount;i<data.kind.length;i++)if(data.kind[i]===10)data.breeze[i]=data.uv[2*i+1]*1.1
+for(let i=interiorCount;i<data.kind.length;i++)if(data.kind[i]===10)data.breeze[i]=((data.uv[2*i+1]*2)%1)*.85
 const geo=new T.BufferGeometry()
 for(let [name,array] of Object.entries(data))geo.setAttribute(name,new T.Float32BufferAttribute(array,name=='uv'?2:name=='kind'||name=='breeze'?1:3))
 data=null;scene.add(new T.Mesh(geo,material))
